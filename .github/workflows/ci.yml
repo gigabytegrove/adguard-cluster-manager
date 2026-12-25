@@ -1,0 +1,78 @@
+name: CI
+on:
+  push: {branches: [main], tags: ['v*']}
+  pull_request:
+  workflow_dispatch:
+permissions: {contents: read}
+concurrency: {group: "ci-${{ github.ref }}", cancel-in-progress: true}
+jobs:
+  build:
+    name: Build and unit tests
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with: {go-version-file: go.mod}
+      - uses: actions/setup-node@v4
+        with: {node-version: 22, cache: npm, cache-dependency-path: web/package-lock.json}
+      - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends nsis && go install github.com/goreleaser/nfpm/v2/cmd/nfpm@v2.49.2
+      - name: Round trip of every setting against official AdGuard Home
+        run: |
+          curl -fsSL https://static.adtidy.org/adguardhome/release/AdGuardHome_linux_amd64.tar.gz | tar xz -C /tmp
+          AGH_BIN=/tmp/AdGuardHome/AdGuardHome go test ./internal/agh
+      - run: ./release.sh
+      - uses: actions/upload-artifact@v4
+        with: {name: release, path: release/, retention-days: 14}
+
+  linux:
+    name: Install on ${{ matrix.os }}
+    needs: build
+    runs-on: ${{ matrix.os }}
+    strategy: {fail-fast: false, matrix: {os: [ubuntu-24.04, ubuntu-22.04, ubuntu-24.04-arm]}}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with: {name: release, path: release}
+      - run: sudo test/platform-linux.sh
+
+  distributions:
+    name: Install on ${{ matrix.image }} (${{ matrix.arch }})
+    needs: build
+    runs-on: ${{ matrix.arch == 'arm64' && 'ubuntu-24.04-arm' || 'ubuntu-24.04' }}
+    strategy:
+      fail-fast: false
+      matrix:
+        image: ['debian:13', 'debian:12', 'fedora:latest', 'rockylinux/rockylinux:9', 'almalinux:9', 'almalinux:10']
+        arch: [amd64, arm64]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with: {name: release, path: release}
+      - run: sudo test/platform-container.sh '${{ matrix.image }}'
+
+  windows:
+    name: Install on ${{ matrix.os }}
+    needs: build
+    runs-on: ${{ matrix.os }}
+    strategy: {fail-fast: false, matrix: {os: [windows-2025, windows-2022, windows-11-arm]}}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with: {name: release, path: release}
+      - shell: powershell
+        run: ./test/platform-windows.ps1
+
+  publish:
+    name: Draft release
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [build, linux, distributions, windows]
+    runs-on: ubuntu-24.04
+    permissions: {contents: write}
+    steps:
+      - uses: actions/download-artifact@v4
+        with: {name: release, path: release}
+      - name: Create a draft, so that a person decides when to publish
+        env: {GH_TOKEN: "${{ github.token }}", GH_REPO: "${{ github.repository }}"}
+        run: |
+          d=release/${GITHUB_REF_NAME#v}; n=$d/RELEASE_NOTES.md; [ -f $n ] || echo "See CHANGELOG.md" > $n
+          gh release create "$GITHUB_REF_NAME" --draft --verify-tag --title "$GITHUB_REF_NAME" --notes-file $n $(ls $d/* | grep -v RELEASE_NOTES)
