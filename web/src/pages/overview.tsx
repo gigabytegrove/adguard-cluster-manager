@@ -37,7 +37,7 @@ function Spark({ data, color }: { data: number[]; color: string }) {
 }
 
 function Stat({ icon, label, value, sub, data, color, to }: { icon: string; label: string; value: string; sub: ComponentChildren; data?: number[]; color: string; to: string }) {
-  return <Link to={to} class="panel relative block overflow-hidden no-underline text-ink h-[10.6rem] px-5 pt-4 transition-colors hover:border-accent">
+  return <Link to={to} class="panel relative block overflow-hidden no-underline text-ink h-[10.6rem] px-4 sm:px-5 pt-4 transition-colors hover:border-accent">
     <span class="flex items-center gap-2 text-dim font-semibold"><span style={`color:${color}`}><Glyph n={icon} size={19} /></span>{label}</span>
     <span class="block text-[2.35rem] font-bold leading-none tracking-[-.025em] mt-2.5">{value}</span><span class="block text-dim text-[.93rem] mt-1.5 relative z-10">{sub}</span>
     {data && <Spark data={data} color={color} />}</Link>
@@ -67,7 +67,7 @@ export function Overview() {
       {dnsBad.map((n: Any) => <Notice key={n.id} t="bad" title={`DNS is not answering on ${n.name}`}>{n.live.agh.dnsError}. <Link to={'/nodes/' + n.id}>Open {n.name}</Link></Notice>)}
       {d.plan?.status === 'running' && <Notice t="wait" title="A rolling update is running"><Link to="/updates">Follow its progress</Link></Notice>}
       {d.pending > 0 && <Notice t="warn" title={`${plural(d.pending, 'change')} made directly in AdGuard Home ${d.pending > 1 ? 'are' : 'is'} waiting for review`} actions={<Link to="/sync?tab=review" class="btn btn-sm">Review now</Link>} />}
-      <div class="grid sm:grid-cols-2 xl:grid-cols-4 gap-4 mb-6">
+      <div class="grid grid-cols-2 xl:grid-cols-4 gap-3 sm:gap-4 mb-6">
         <Stat icon="/queries" label="DNS requests" value={num(t.queries)} sub={period} data={series('dns_queries')} color="var(--chart)" to="/queries" />
         <Stat icon="block" label="Blocked" value={num(t.blocked)} sub={`${pct(t.blocked, t.queries)} of all requests`} data={series('blocked_filtering')} color="var(--chart2)" to="/queries" />
         <Stat icon="clock" label="Average answer" value={t.queries ? ms(t.avg * 1e6) : '–'} sub={on.map((n: Any) => n.live.agh.dnsOk ? n.live.agh.dnsUs : 0).some(Boolean) ? `health check ${ms(Math.max(...on.map((n: Any) => n.live.agh.dnsUs)))} at most` : ''} color="var(--chart)" to="/nodes" />
@@ -95,5 +95,5 @@ export function Overview() {
 
 export function EventTable({ items, empty, names, brief }: { items: Any[]; empty: string; brief?: boolean; names?: Record<string, string> }) {
   if (!items.length) return <p class="px-5 py-6 text-dim">{empty}</p>
-  return <table class="tbl"><tbody>{items.map(e => <tr key={e.id}><td class="!pr-0 whitespace-nowrap text-dim w-px">{when(e.ts)}</td><td><State t={eventTone(e.severity)}><span class="text-ink">{e.title}</span></State>{e.detail && <p class={'hint pl-[1.5rem] [overflow-wrap:anywhere] ' + (brief ? 'line-clamp-1' : '')} title={brief ? e.detail : undefined}>{e.detail}</p>}</td>{names && <td class="whitespace-nowrap">{names[e.node] ?? 'Former node'}</td>}</tr>)}</tbody></table>
+  return <table class="tbl"><tbody>{items.map(e => <tr key={e.id}><td class="!pr-0 whitespace-nowrap text-dim w-px">{when(e.ts)}</td><td><State t={eventTone(e.severity)}><span class="text-ink">{e.title}</span></State>{e.detail && <p class={'hint pl-[1.5rem] [overflow-wrap:anywhere] ' + (brief ? 'line-clamp-1' : '')} title={brief ? e.detail : undefined}>{e.detail}</p>}</td>{names && <td class="whitespace-nowrap">{names[e.node] ?? (Object.keys(names).length ? 'Former node' : '')}</td>}</tr>)}</tbody></table>
 }

@@ -88,7 +88,11 @@ func (a *App) registerRPC() {
 		}),
 		"queries": handle(func(ctx context.Context, _ string, f store.QueryFilter) (any, error) { return a.DB.Queries(ctx, f) }),
 		"events": handle(func(ctx context.Context, _ string, p page) (any, error) {
-			return a.DB.Events(ctx, p.Class, p.Before, p.Limit)
+			es, err := a.DB.Events(ctx, p.Class, p.Before, p.Limit)
+			for i := range es {
+				es[i].Node = a.Cfg.NodeID
+			}
+			return es, err
 		}),
 		"sync.list": handle(func(ctx context.Context, _ string, p page) (any, error) {
 			return a.DB.SyncList(ctx, p.Before, p.Limit)

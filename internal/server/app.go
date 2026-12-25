@@ -434,7 +434,7 @@ var quietOps = map[string]bool{"status.ack": true, "snapshot.restore": true, "pl
 func (a *App) onApplied(x appliedCmd) {
 	op := x.c.Op
 	if !quietOps[op] {
-		_ = a.DB.AddAudit(store.Audit{Index: x.index, TS: x.c.At.UnixMilli(), Actor: x.c.Actor, Node: x.c.Node, IP: x.c.IP, Op: op, Detail: auditDetail(x.c), Error: errText(x.err)})
+		_ = a.DB.AddAudit(store.Audit{Index: int64(x.index), TS: x.c.At.UnixMilli(), Actor: x.c.Actor, Node: x.c.Node, IP: x.c.IP, Op: op, Detail: auditDetail(x.c), Error: errText(x.err)})
 	}
 	if x.err != nil {
 		return

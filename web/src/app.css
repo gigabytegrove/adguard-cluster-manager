@@ -83,6 +83,7 @@
   .tbl tbody tr[data-link]:hover { @apply bg-tint/50 cursor-pointer }
   .num { @apply text-right }
   .mono { @apply font-mono text-[.93em]; overflow-wrap: anywhere }
+  .tbl td.mono, .tbl td .mono { overflow-wrap: break-word; min-width: 8.5rem }
   .hint { @apply text-dim text-[.93rem] }
   .code { @apply font-mono text-[.86rem] leading-relaxed bg-sunken border border-line rounded p-3 overflow-auto whitespace-pre-wrap; overflow-wrap: anywhere }
   .tabs { @apply inline-flex max-w-full gap-1 p-1 rounded-md bg-surface border border-line mb-5 overflow-x-auto }

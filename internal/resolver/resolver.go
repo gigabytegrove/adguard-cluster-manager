@@ -11,6 +11,7 @@ import (
 	"net/netip"
 	"os"
 	"path/filepath"
+	"regexp"
 	"runtime"
 	"sort"
 	"strconv"
@@ -71,9 +72,11 @@ func Default() Policy {
 		ForwardZones: []ForwardZone{}, LocalRecords: []Record{}, ForwardServers: []string{}}
 }
 
+var domainRe = regexp.MustCompile(`^([a-z0-9_]([a-z0-9_-]*[a-z0-9_])?\.)+$`)
+
 func zone(s string) (string, error) {
 	s = strings.ToLower(dns.Fqdn(strings.TrimSpace(s)))
-	if _, ok := dns.IsDomainName(s); !ok || s == "." || strings.ContainsAny(s, "\"'\\ \t\r\n#;{}") {
+	if _, ok := dns.IsDomainName(s); !ok || !domainRe.MatchString(s) {
 		return "", fmt.Errorf("%q is not a valid domain", s)
 	}
 	return s, nil

@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/gigabytegrove/adguard-cluster-manager/internal/secret"
@@ -65,6 +66,86 @@ func clip(b []byte) string {
 	return s
 }
 
+// session is a login shared by all clients with the same credentials. AdGuard Home checks a
+// password with bcrypt on every request that uses basic authentication, which takes seconds
+// per synchronization on small ARM boards; a session needs that only once.
+type session struct {
+	mu     sync.Mutex
+	cookie string
+}
+
+var sessions sync.Map
+
+func (c *Client) session() *session {
+	v, _ := sessions.LoadOrStore(secret.Hash(c.URL+"\x00"+c.User+"\x00"+c.Pass), &session{})
+	return v.(*session)
+}
+
+// login returns the current session, or a new one if the current one is the rejected one.
+// An empty result without an error means that basic authentication has to be used.
+func (c *Client) login(ctx context.Context, rejected string) (string, error) {
+	s := c.session()
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.cookie != "" && s.cookie != rejected {
+		return s.cookie, nil
+	}
+	s.cookie = ""
+	b, _ := json.Marshal(map[string]string{"name": c.User, "password": c.Pass})
+	req, err := http.NewRequestWithContext(ctx, "POST", c.URL+"/control/login", bytes.NewReader(b))
+	if err != nil {
+		return "", err
+	}
+	req.Header.Set("Content-Type", "application/json")
+	res, err := c.HTTP.Do(req)
+	if err != nil {
+		return "", err
+	}
+	defer res.Body.Close()
+	_, _ = io.Copy(io.Discard, io.LimitReader(res.Body, 1<<16))
+	switch res.StatusCode {
+	case 401, 403, 429:
+		return "", &APIError{res.StatusCode, "", "/login"}
+	}
+	for _, k := range res.Cookies() {
+		if k.Name == "agh_session" {
+			s.cookie = k.Value
+		}
+	}
+	return s.cookie, nil
+}
+
+func (c *Client) send(ctx context.Context, method, path string, body []byte) (*http.Response, error) {
+	rejected := ""
+	for {
+		req, err := http.NewRequestWithContext(ctx, method, c.URL+"/control"+path, bytes.NewReader(body))
+		if err != nil {
+			return nil, err
+		}
+		if body != nil {
+			req.Header.Set("Content-Type", "application/json")
+		}
+		cookie := ""
+		if c.User != "" {
+			if cookie, err = c.login(ctx, rejected); err != nil {
+				return nil, err
+			}
+			if cookie != "" {
+				req.AddCookie(&http.Cookie{Name: "agh_session", Value: cookie})
+			} else {
+				req.SetBasicAuth(c.User, c.Pass)
+			}
+		}
+		res, err := c.HTTP.Do(req)
+		if err == nil && cookie != "" && rejected == "" && (res.StatusCode == 401 || res.StatusCode == 403 || res.StatusCode == 302) {
+			res.Body.Close()
+			rejected = cookie // it expired or AdGuard Home lost it
+			continue
+		}
+		return res, err
+	}
+}
+
 // Do calls one control endpoint. in and out may be nil.
 func (c *Client) Do(ctx context.Context, method, path string, in, out any) error {
 	var body []byte
@@ -74,18 +155,11 @@ func (c *Client) Do(ctx context.Context, method, path string, in, out any) error
 			return err
 		}
 	}
-	req, err := http.NewRequestWithContext(ctx, method, c.URL+"/control"+path, bytes.NewReader(body))
-	if err != nil {
-		return err
-	}
-	if in != nil {
-		req.Header.Set("Content-Type", "application/json")
-	}
-	if c.User != "" {
-		req.SetBasicAuth(c.User, c.Pass)
-	}
 	t0 := time.Now()
-	res, err := c.HTTP.Do(req)
+	res, err := c.send(ctx, method, path, body)
+	if e := (*APIError)(nil); errors.As(err, &e) {
+		return e
+	}
 	op := store.SyncOp{Section: c.section, Method: method, Path: "/control" + path, Request: clip(body), At: t0.UnixMilli()}
 	defer func() {
 		if c.Record != nil {

@@ -293,7 +293,7 @@ func (a *App) watchCluster(ctx context.Context, c *consensus.Cluster) {
 
 // leaderLoop performs duties that only the leader may do.
 func (a *App) leaderLoop(ctx context.Context, c *consensus.Cluster) {
-	down := map[string]bool{}
+	down, met := map[string]bool{}, map[string]bool{}
 	leading := time.Time{}
 	for n := 0; ; n++ {
 		select {
@@ -321,6 +321,11 @@ func (a *App) leaderLoop(ctx context.Context, c *consensus.Cluster) {
 					continue
 				}
 				ok := a.peerHealthy(id)
+				if ok {
+					met[id] = true
+				} else if !met[id] && a.joinedWithin(id, time.Minute) {
+					continue // still starting for the first time
+				}
 				if !ok && !down[id] {
 					down[id] = true
 					a.event("node.offline", "cluster", "critical", a.nodeName(id)+" is offline", "Other nodes keep answering DNS.", id)
@@ -371,6 +376,7 @@ func (a *App) queryLoop(ctx context.Context) {
 		select {
 		case <-ctx.Done():
 			return
+		case <-a.hub.wake:
 		case <-time.After(d):
 		}
 		if !s.QueryCollection || a.Cfg.AGH.URL == "" {
@@ -806,4 +812,14 @@ func (a *App) renewCert(ctx context.Context) {
 	if err = a.rotateCert(ctx); err != nil {
 		a.event("cert.expiring", "cluster", map[bool]string{true: "critical", false: "warning"}[left < 14*24*time.Hour], "The cluster certificate of "+a.Cfg.NodeName+" could not be renewed", fmt.Sprintf("It expires in %d days. %v", int(left.Hours()/24), err), a.Cfg.NodeID)
 	}
+}
+
+// joinedWithin tells whether a node was added to the cluster this recently.
+func (a *App) joinedWithin(id string, d time.Duration) (yes bool) {
+	a.read(func(s *model.State) {
+		if n := s.Nodes[id]; n != nil {
+			yes = time.Since(n.JoinedAt) < d
+		}
+	})
+	return
 }

@@ -304,11 +304,11 @@ def _():
 @test('Cluster', 'Network partition: minority stops accepting changes, DNS continues, no second cluster')
 def _():
     l = int(leader()[1]); voters = [int(k[1]) for k, n in nodes().items() if n['role'] == 'voter']; rest = [i for i in range(1, 5) if i != l]
-    for i in rest: ex(l, f'iptables -A INPUT -s {IP[i]} -p tcp -j DROP; iptables -A OUTPUT -d {IP[i]} -p tcp -j DROP')
+    for i in rest: ex(l, f'nft add table ip cut; nft add chain ip cut i {{ type filter hook input priority 0 \\; }}; nft add chain ip cut o {{ type filter hook output priority 0 \\; }}; nft add rule ip cut i ip saddr {IP[i]} tcp dport 1-65535 drop; nft add rule ip cut o ip daddr {IP[i]} tcp dport 1-65535 drop')
     try:
         maj = next(i for i in rest if i in voters); until(lambda: leader(maj) not in (None, f'n{l}'), 40); r = Api(maj).put('rules', ['||majority.example.com^']); a = Api(l); until(lambda: not a('GET', '/cluster')['cluster']['writable'], 30)
         msg = expect(503, lambda: a.put('rules', ['||minority.example.com^'])); assert short(IP[l], 'example.com') == '192.0.2.10' and short(IP[l], 'p1.wild.example.com') == '192.0.2.20'
-    finally: ex(l, 'iptables -F')
+    finally: ex(l, 'nft delete table ip cut')
     until(lambda: healthy(via=maj) and synced(r, via=maj), 90); assert agh(l, 'GET', '/filtering/status')['user_rules'] == ['||majority.example.com^']; return f'isolated leader n{l} answered: {msg}'
 @test('Cluster', 'Loss of quorum: DNS, filtering, recursion and sign-in continue; changes resume later')
 def _():
@@ -356,11 +356,11 @@ def _():
 def _():
     a = Api(1); expect(403, lambda: a('POST', '/sync/run', {}, {'X-CSRF-Token': 'wrong'})); expect(403, lambda: a('POST', '/auth/login', {'user': 'x', 'password': 'y'}, {'Origin': 'https://evil.example'})); n = Api(1, None)
     for p in ('/overview', '/config', '/queries', '/events', '/settings', '/backups', '/audit', '/diagnostics/bundle'): expect(401, lambda: n('GET', p))
-    ex(3, 'systemctl restart adguard-cluster-manager'); until(lambda: healthy(), 60); w = Api(3, None); codes = []
+    ex(3, 'systemctl restart adguard-cluster-manager'); until(lambda: Client(3, None)('GET', '/health')['ok'] and healthy(), 60); time.sleep(2); w = Api(3, None); codes = []
     for _ in range(20):
         try: w('POST', '/auth/login', {'user': 'admin', 'password': 'wrong-password'})
         except E as e: codes.append(e.code)
-    assert 429 in codes and codes[0] == 401, codes; ex(3, 'systemctl restart adguard-cluster-manager'); until(lambda: healthy(), 60); return f'throttled after {codes.index(429)} wrong passwords'
+    assert 429 in codes and codes[0] == 401, codes; ex(3, 'systemctl restart adguard-cluster-manager'); until(lambda: Client(3, None)('GET', '/health')['ok'] and healthy(), 60); return f'throttled after {codes.index(429)} wrong passwords'
 @test('Security', 'Input that tries to run commands is refused')
 def _():
     a = Api(1); i = nid(2)
@@ -409,7 +409,13 @@ def _():
     k = until(lambda: (lambda s: s if {'security.tunnel', 'security.bypass'} <= s else None)({e['kind'] for e in Api(1)('GET', '/events?class=security')['items']}), 60); return 'both raised'
 @test('Telemetry', 'Notifications: delivered once, repeats held back')
 def _():
-    ex(1, 'mkdir -p /lab; cat > /lab/hook.py <<X\nimport http.server,json\nclass H(http.server.BaseHTTPRequestHandler):\n  def do_POST(s):\n    b=s.rfile.read(int(s.headers["Content-Length"])); open("/lab/hook.log","a").write(json.dumps({"path":s.path,"key":s.headers.get("X-Monita-Key"),"body":json.loads(b)})+"\\n"); s.send_response(200); s.end_headers()\n  def log_message(*a): pass\nhttp.server.HTTPServer(("0.0.0.0",9099),H).serve_forever()\nX\nrm -f /lab/hook.log; systemd-run --unit=hook python3 /lab/hook.py')
+    open('/tmp/hook.py', 'w').write("""import http.server, json
+class H(http.server.BaseHTTPRequestHandler):
+    def do_POST(s):
+        b = s.rfile.read(int(s.headers['Content-Length'])); open('/lab/hook.log', 'a').write(json.dumps({'path': s.path, 'key': s.headers.get('X-Monita-Key'), 'body': json.loads(b)}) + chr(10)); s.send_response(200); s.end_headers()
+    def log_message(*a): pass
+http.server.HTTPServer(('0.0.0.0', 9099), H).serve_forever()
+"""); sh('docker cp -q /tmp/hook.py n1:/lab/hook.py'); ex(1, 'rm -f /lab/hook.log; systemctl stop hook 2>/dev/null; systemd-run --unit=hook python3 /lab/hook.py'); time.sleep(1)
     a = Api(1); s = a('GET', '/settings')['settings']; a('PUT', '/settings', {'settings': {**s, 'channels': [{'id': '', 'name': 'Monita', 'type': 'monita', 'enabled': True, 'url': f'http://{IP[1]}:9099', 'events': ['dns.unhealthy', 'dns.recovered']}]}, 'secrets': {'new': 'app-token-1'}}); c = a('GET', '/settings')['settings']['channels'][0]['id']; a('POST', '/notifications/test/' + c)
     for _ in range(2): ex(2, 'systemctl stop AdGuardHome'); until(lambda: not nodes()['n2']['live']['agh']['dnsOk'], 30); time.sleep(8); ex(2, 'systemctl start AdGuardHome'); until(lambda: healthy(), 40); time.sleep(8)
     l = [json.loads(x) for x in ex(1, 'cat /lab/hook.log').split('\n')]; a('PUT', '/settings', {'settings': s, 'secrets': {}}); t = [x['body']['title'] for x in l]; assert all(x['path'] == '/message' and x['key'] == 'app-token-1' for x in l); assert sum('stopped answering' in x for x in t) == 1, t; return f'{len(l)} messages for two outages: {t}'
@@ -436,7 +442,7 @@ def _():
 OLD = {}
 def old_agh(n):
     """A machine where somebody already uses AdGuard Home."""
-    lab('node', n); ex(n, 'cd /opt && curl -s http://10.77.0.53/agh/AdGuardHome_linux_amd64.tar.gz | tar xz && cd AdGuardHome && (./AdGuardHome -w /opt/AdGuardHome --web-addr 127.0.0.1:3000 >/dev/null 2>&1 & sleep 3; curl -s -H "Content-Type: application/json" -d \'{"web":{"ip":"0.0.0.0","port":3000},"dns":{"ip":"0.0.0.0","port":53},"username":"owner","password":"my-own-password"}\' http://127.0.0.1:3000/control/install/configure; sleep 2; pkill -x AdGuardHome; sleep 1; ./AdGuardHome -s install >/dev/null 2>&1); sleep 3')
+    lab('node', n); ex(n, 'cd /opt && curl -s http://10.77.0.53/agh/AdGuardHome_linux_amd64.tar.gz | tar xz && cd AdGuardHome && (./AdGuardHome -w /opt/AdGuardHome --web-addr 127.0.0.1:3001 >/dev/null 2>&1 & sleep 3; curl -s -H "Content-Type: application/json" -d \'{"web":{"ip":"0.0.0.0","port":3000},"dns":{"ip":"0.0.0.0","port":53},"username":"owner","password":"my-own-password"}\' http://127.0.0.1:3001/control/install/configure; sleep 2; pkill -x AdGuardHome; sleep 1; ./AdGuardHome -s install >/dev/null 2>&1); sleep 3')
     c = lambda p, b: ex(n, f"curl -s -f -u owner:my-own-password -H 'Content-Type: application/json' -d '{json.dumps(b)}' http://127.0.0.1:3000/control{p}")
     c('/rewrite/add', {'domain': 'printer.home', 'answer': '192.168.7.7'}); c('/filtering/set_rules', {'rules': ['||mine.example.com^']}); c('/clients/add', {'name': 'Kid', 'ids': ['192.168.7.20'], 'use_global_settings': True, 'use_global_blocked_services': True}); c('/dns_config', {'upstream_dns': ['198.18.0.99'], 'bootstrap_dns': ['198.18.0.99']})
     lab('install', n); ex(n, 'echo my-own-password > /lab/agh'); OLD['pid'] = ex(n, 'pidof AdGuardHome'); OLD['yaml'] = ex(n, 'cat /opt/AdGuardHome/AdGuardHome.yaml'); OLD['bin'] = ex(n, 'md5sum /opt/AdGuardHome/AdGuardHome')
@@ -455,7 +461,7 @@ def _():
     ex(6, 'curl -s -f -u owner:my-own-password http://127.0.0.1:3000/control/status'); until(lambda: healthy(5), 60); Api(1)('DELETE', f'/nodes/{nid(6)}'); return 'differences shown first: ' + ', '.join(d)
 @test('Installation', 'Nonstandard AdGuard Home directory')
 def _():
-    lab('node', 6); ex(6, 'mkdir -p /srv/dns && cd /srv/dns && curl -s http://10.77.0.53/agh/AdGuardHome_linux_amd64.tar.gz | tar xz --strip 1 && ./AdGuardHome -s install >/dev/null 2>&1; sleep 3; curl -s -H "Content-Type: application/json" -d \'{"web":{"ip":"0.0.0.0","port":8083},"dns":{"ip":"0.0.0.0","port":53},"username":"owner","password":"my-own-password"}\' http://127.0.0.1:3000/control/install/configure; sleep 2; echo my-own-password > /lab/agh'); lab('install', 6)
+    lab('node', 6); ex(6, 'mkdir -p /srv/dns && cd /srv/dns && curl -s http://10.77.0.53/agh/AdGuardHome_linux_amd64.tar.gz | tar xz --strip 2 && ./AdGuardHome -s install >/dev/null 2>&1; sleep 3; curl -s -H "Content-Type: application/json" -d \'{"web":{"ip":"0.0.0.0","port":8083},"dns":{"ip":"0.0.0.0","port":53},"username":"owner","password":"my-own-password"}\' http://127.0.0.1:3000/control/install/configure; sleep 2; echo my-own-password > /lab/agh'); lab('install', 6)
     f = Api(6, None)('GET', '/setup/inspect', headers={'X-Setup-Code': ex(6, 'agcm setup-code')})['machine']['agh']; assert f['workDir'] == '/srv/dns' and f['url'] == 'http://127.0.0.1:8083', f; return f"{f['workDir']}, web port 8083, version {f['version']}"
 
 # ---------- updates and recovery
@@ -471,11 +477,11 @@ def _():
             except Exception: pass
     try: p = until(done, 900, 3)
     finally: stop.set(); th.join()
-    assert p['status'] == 'done', p; assert max(seen) <= 1; assert {n['version'] for n in nodes().values()} == {'1.0.1'}; return f"four nodes in {time.time() - t:.0f} s, order {[next(k for k, n in nodes().items() if n['id'] == s['node']) for s in p['steps']]}, longest DNS gap on the virtual address {max(log):.1f} s"
+    assert p['status'] == 'done', p; assert max(seen) <= 1, seen; until(lambda: {n['version'] for n in nodes().values()} == {'1.0.1'}, 30, what='all nodes to report 1.0.1'); return f"four nodes in {time.time() - t:.0f} s, order {[next(k for k, n in nodes().items() if n['id'] == s['node']) for s in p['steps']]}, longest DNS gap on the virtual address {max(log):.1f} s"
 @test('Updates', 'Tampered update is refused and the plan stops')
 def _():
     W = os.environ.get('LAB_DIR', '/var/tmp/agcm-lab') + '/www'; sh(f"cd {W} && cp adguard-cluster-manager_1.0.1_linux_amd64.deb adguard-cluster-manager_1.0.2_linux_amd64.deb && sha256sum adguard-cluster-manager_1.0.2_linux_amd64.deb > SHA256SUMS && echo x >> adguard-cluster-manager_1.0.2_linux_amd64.deb"); json.dump({'tag_name': 'v1.0.2', 'html_url': '', 'assets': [{'name': f, 'browser_download_url': 'http://10.77.0.53/' + f} for f in ('adguard-cluster-manager_1.0.2_linux_amd64.deb', 'SHA256SUMS')]}, open(W + '/release.json', 'w'))
-    time.sleep(21); a = Api(1); a('GET', '/updates?refresh=1'); a('POST', '/updates/plan', {'components': ['manager'], 'allowMajor': False}); p = until(lambda: (lambda x: x if x['status'] != 'running' else None)(Api(1)('GET', '/updates')['plan']), 120, 2); assert p['status'] == 'failed' and 'checksum' in p['error'] and [s['status'] for s in p['steps']].count('waiting') == 3; assert {n['version'] for n in nodes().values()} == {'1.0.1'}; until(lambda: not any(n['maintenance'] for n in nodes().values()), 30); return p['error']
+    time.sleep(21); a = Api(1); a('GET', '/updates?refresh=1'); a('POST', '/updates/plan', {'components': ['manager'], 'allowMajor': False}); p = until(lambda: (lambda x: x if x['status'] != 'running' else None)(Api(1)('GET', '/updates')['plan']), 120, 2); assert p['status'] == 'failed' and 'checksum' in p['error'] and [s['status'] for s in p['steps']].count('waiting') == 3, p; assert {n['version'] for n in nodes().values()} == {'1.0.1'}; until(lambda: not any(n['maintenance'] for n in nodes().values()), 30); return p['error']
 @test('Updates', 'New version that does not start is rolled back')
 def _():
     W = os.environ.get('LAB_DIR', '/var/tmp/agcm-lab') + '/www'; sh(f"rm -rf /tmp/bad && mkdir -p /tmp/bad && cd /tmp/bad && dpkg-deb -R {W}/adguard-cluster-manager_1.0.1_linux_amd64.deb p && printf '#!/bin/sh\\nexit 1\\n' > p/usr/bin/adguard-cluster-manager && sed -i 's/^Version:.*/Version: 1.0.3/' p/DEBIAN/control && dpkg-deb -b p {W}/adguard-cluster-manager_1.0.3_linux_amd64.deb >/dev/null && cd {W} && sha256sum adguard-cluster-manager_1.0.3_linux_amd64.deb > SHA256SUMS"); json.dump({'tag_name': 'v1.0.3', 'html_url': '', 'assets': [{'name': f, 'browser_download_url': 'http://10.77.0.53/' + f} for f in ('adguard-cluster-manager_1.0.3_linux_amd64.deb', 'SHA256SUMS')]}, open(W + '/release.json', 'w'))

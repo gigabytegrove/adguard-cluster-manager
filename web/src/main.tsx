@@ -1,5 +1,5 @@
 import { render } from 'preact'
-import { useEffect, useRef, useState } from 'preact/hooks'
+import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks'
 import { Any, api, go, Me, setCsrf, setMe, setUnauthorized, startLive, stopLive, useApi, useLinked, useLocation } from './lib'
 import { Button, Glyph, Icon, Input, Link, Notice, Overlays, State } from './ui'
 import { Setup } from './pages/setup'
@@ -62,11 +62,11 @@ function StatusLine() {
   const linked = useLinked()
   if (!q.data) return <span class="text-dim">{q.error ? <State t="bad">This node does not answer</State> : 'Connecting…'}</span>
   const c = q.data.cluster, leader = q.data.nodes.find((n: Any) => n.leader)
-  return <div class="flex flex-wrap items-center gap-x-5 gap-y-1">
-    <span class="font-semibold">{c.name}</span>
-    {q.error || !linked ? <State t="warn">Reconnecting to this node</State>
-      : c.writable ? <State t={c.votersOnline < c.voters ? 'warn' : 'ok'}>{c.votersOnline} of {c.voters} voters online</State>
-        : <State t="bad">No majority, changes paused</State>}
+  return <div class="flex items-center gap-x-5 min-w-0 whitespace-nowrap">
+    <span class="font-semibold truncate max-sm:hidden">{c.name}</span>
+    {q.error || !linked ? <State t="warn">Reconnecting<span class="max-sm:sr-only"> to this node</span></State>
+      : c.writable ? <State t={c.votersOnline < c.voters ? 'warn' : 'ok'}>{c.votersOnline} of {c.voters}<span class="max-sm:sr-only"> voters</span> online</State>
+        : <State t="bad">No majority<span class="max-sm:sr-only">, changes paused</span></State>}
     <span class="text-dim hidden sm:inline">Leader {leader ? leader.name : 'none'}</span>
     <span class="text-dim hidden sm:inline">Revision {c.revision}</span>
   </div>
@@ -95,7 +95,7 @@ function Shell({ me, onOut }: { me: Me; onOut: () => void }) {
       <header class="sticky top-0 z-20 bg-surface/90 backdrop-blur border-b border-line px-4 lg:px-8 h-14 flex items-center justify-between gap-3">
         <div class="flex items-center gap-3 min-w-0"><button class="lg:hidden p-1.5 -ml-1.5" aria-label="Menu" aria-expanded={open} aria-controls="nav" onClick={() => setOpen(!open)}><Icon n={open ? 'close' : 'menu'} size={20} /></button><StatusLine /></div>
         <div class="flex items-center gap-1.5 shrink-0">
-          <button class="flex items-center gap-2 h-9 px-3 rounded border border-line bg-sunken text-dim hover:border-line2" onClick={() => setPal(true)} aria-label="Search and go to"><Glyph n="search" size={17} /><span class="hidden xl:inline pr-6">Go to page or node</span><kbd class="hidden xl:inline font-sans text-[.82rem] border border-line rounded px-1.5 bg-surface">Ctrl K</kbd></button>
+          <button class="flex items-center gap-2 h-9 px-3 rounded border border-line bg-sunken text-dim hover:border-line2" onClick={() => setPal(true)}><Glyph n="search" size={17} /><span class="sr-only xl:not-sr-only xl:!pr-6">Go to page or node</span><kbd class="hidden xl:inline font-sans text-[.82rem] border border-line rounded px-1.5 bg-surface">Ctrl K</kbd></button>
           <button class="p-2 rounded hover:bg-sunken" aria-label="Switch between light and dark" onClick={toggleTheme}><Icon n="theme" /></button>
           <Link to="/settings?tab=account" class="hidden sm:grid place-items-center size-9 rounded-full bg-tint text-accent font-bold no-underline uppercase">{me.user[0]}<span class="sr-only">{me.user}, your account</span></Link>
           <Button kind="quiet" small onClick={async () => { try { await api('POST', '/auth/logout') } finally { onOut() } }}>Sign out</Button>
@@ -114,7 +114,7 @@ const Mark = ({ size }: { size: number }) => <img src="/icon.svg" alt="" width={
 function Palette({ close }: { close: () => void }) {
   const nodes = useApi<Any[]>('/nodes'), r = useRef<HTMLDialogElement>(null)
   const [q, setQ] = useState(''), [at, setAt] = useState(0)
-  useEffect(() => { const d = r.current!; d.showModal(); return () => d.close() }, [])
+  useLayoutEffect(() => { const d = r.current!; d.showModal(); return () => d.close() }, [])
   const extra: [string, string, string][] = [['/filtering?tab=rules', 'Custom rules', '/filtering'], ['/filtering?tab=services', 'Blocked services', '/filtering'], ['/filtering?tab=test', 'Test a domain', '/filtering'], ['/filtering?tab=policy', 'DNS policy and access', '/filtering'], ['/sync?tab=review', 'Review direct changes', '/sync'], ['/history?tab=audit', 'Who did what', '/history'], ['/settings?tab=notify', 'Notifications', '/settings'], ['/settings?tab=users', 'Users and API tokens', '/settings'], ['/settings?tab=account', 'Your account', '/settings']]
   const all: [string, string, string][] = [...nav.flatMap(g => g[1].map(([to, l]) => [to, l, to] as [string, string, string])), ...extra, ...(nodes.data ?? []).map(n => ['/nodes/' + n.id, 'Node ' + n.name, '/nodes'] as [string, string, string])]
   const s = q.toLowerCase().trim(), list = all.filter(x => x[1].toLowerCase().includes(s))
@@ -175,4 +175,10 @@ function App() {
     <Overlays />
   </>
 }
+
+// Wide tables scroll sideways on small screens; they must be reachable with the keyboard then.
+let queued = 0
+const scrollers = () => { queued = 0; document.querySelectorAll<HTMLElement>('.overflow-x-auto:not(.tabs)').forEach(e => { if (e.scrollWidth > e.clientWidth) { e.tabIndex = 0; e.setAttribute('role', 'group'); e.setAttribute('aria-label', 'Scrolls sideways') } else if (e.tabIndex === 0) { e.removeAttribute('tabindex'); e.removeAttribute('role'); e.removeAttribute('aria-label') } }) }
+const later = () => { queued ||= requestAnimationFrame(scrollers) }
+new MutationObserver(later).observe(document.body, { childList: true, subtree: true }); addEventListener('resize', later)
 render(<App />, document.getElementById('app')!)

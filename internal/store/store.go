@@ -306,7 +306,7 @@ func (d *DB) Events(ctx context.Context, class string, before int64, limit int) 
 }
 
 type Audit struct {
-	Index  uint64 `json:"index"`
+	Index  int64  `json:"index"` // log entry, or negative for actions on this node only
 	TS     int64  `json:"ts"`
 	Actor  string `json:"actor"`
 	Node   string `json:"node"`
@@ -319,15 +319,15 @@ type Audit struct {
 func (d *DB) AddAudit(a Audit) error {
 	return d.Exec("INSERT OR IGNORE INTO audit VALUES(?,?,?,?,?,?,?,?)", a.Index, a.TS, a.Actor, a.Node, a.IP, a.Op, a.Detail, a.Error)
 }
-func (d *DB) Audits(ctx context.Context, before uint64, limit int) ([]Audit, error) {
-	if before == 0 {
+func (d *DB) Audits(ctx context.Context, before int64, limit int) ([]Audit, error) {
+	if before <= 0 {
 		before = 1 << 62
 	}
 	if limit <= 0 || limit > 1000 {
 		limit = 200
 	}
 	out := []Audit{}
-	err := d.Rows(ctx, "SELECT idx,ts,actor,node,ip,op,detail,error FROM audit WHERE idx<? ORDER BY idx DESC LIMIT ?", []any{before, limit}, func(r *sql.Rows) error {
+	err := d.Rows(ctx, "SELECT idx,ts,actor,node,ip,op,detail,error FROM audit WHERE ts<? ORDER BY ts DESC LIMIT ?", []any{before, limit}, func(r *sql.Rows) error {
 		var a Audit
 		if err := r.Scan(&a.Index, &a.TS, &a.Actor, &a.Node, &a.IP, &a.Op, &a.Detail, &a.Error); err != nil {
 			return err

@@ -32,7 +32,7 @@ AGCM_AGH_MIRROR=http://10.77.0.53/agh
 AGCM_ALLOW_HTTP_DOWNLOADS=test-only
 AGCM_RELEASE_FEED=http://10.77.0.53/release.json
 X
-printf "[Unit]\nBefore=network.target\n[Service]\nType=oneshot\nRemainAfterExit=yes\nExecStart=/bin/sh -c \"ip route replace 198.18.0.0/24 dev eth0\"\n[Install]\nWantedBy=multi-user.target\n" > /etc/systemd/system/labroute.service
+printf "[Unit]\nBefore=network.target\n[Service]\nType=oneshot\nRemainAfterExit=yes\nExecStart=/bin/sh -c \"ip route replace 198.18.0.0/24 dev eth0\"\n[Install]\nWantedBy=multi-user.target\n" > /etc/systemd/system/labroute.service; chmod 644 /etc/systemd/system/labroute.service
 systemctl enable --now labroute >/dev/null 2>&1; mkdir -p /lab; for f in root.ds root.hints; do curl -s http://10.77.0.53/$f -o /lab/$f; done; printf "correct-horse-battery\n" > /lab/pw; chmod 755 /lab; chmod 644 /lab/*'
 }
 install() { docker cp -q "$(deb)" n$1:/lab/a.deb; docker exec n$1 bash -c 'apt-get install -y /lab/a.deb >/dev/null 2>&1'; }

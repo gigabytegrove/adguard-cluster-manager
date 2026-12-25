@@ -1,0 +1,483 @@
+{
+ "date": "2026-12-25 15:24 EST",
+ "commit": "1cc0ea7",
+ "environment": "Debian 13 containers with systemd on Linux 6.18.44-fc-v5705, Docker 29.10.2",
+ "results": [
+  {
+   "area": "Installation",
+   "name": "Fresh Linux AMD64 installation (package, setup, all components)",
+   "ok": true,
+   "seconds": 1.1,
+   "detail": "Debian 13 with systemd, four nodes; AdGuard Home, version v1.0.3"
+  },
+  {
+   "area": "Cluster",
+   "name": "Three voters and a fourth non-voting replica",
+   "ok": true,
+   "seconds": 0.1,
+   "detail": "roles chosen automatically: nonvoter, voter, voter, voter"
+  },
+  {
+   "area": "Synchronization",
+   "name": "DNS rewrite reaches every node",
+   "ok": true,
+   "seconds": 4.8,
+   "detail": "saved through a follower, answered by all four nodes after 4.6 s"
+  },
+  {
+   "area": "Synchronization",
+   "name": "Filtering rules reach every node",
+   "ok": true,
+   "seconds": 5.5,
+   "detail": ""
+  },
+  {
+   "area": "Synchronization",
+   "name": "Blocklists and allowlists are downloaded by every node",
+   "ok": true,
+   "seconds": 10.7,
+   "detail": ""
+  },
+  {
+   "area": "Synchronization",
+   "name": "Client policy reaches every node and is enforced",
+   "ok": true,
+   "seconds": 9.3,
+   "detail": ""
+  },
+  {
+   "area": "Synchronization",
+   "name": "Every transaction shows what was sent, received and verified",
+   "ok": true,
+   "seconds": 0.1,
+   "detail": "3 API calls recorded with stages proposed > validated > committed > received > applying > verified > acknowledged"
+  },
+  {
+   "area": "Synchronization",
+   "name": "Direct change waits for review, then is accepted everywhere",
+   "ok": true,
+   "seconds": 38.3,
+   "detail": ""
+  },
+  {
+   "area": "Synchronization",
+   "name": "Rejected direct change is undone on the node",
+   "ok": true,
+   "seconds": 38.0,
+   "detail": ""
+  },
+  {
+   "area": "Synchronization",
+   "name": "Conflicting changes are never overwritten silently",
+   "ok": true,
+   "seconds": 9.5,
+   "detail": ""
+  },
+  {
+   "area": "Synchronization",
+   "name": "Import policy copies a direct change without a loop",
+   "ok": true,
+   "seconds": 110.5,
+   "detail": "exactly one revision after two further reconciliation rounds"
+  },
+  {
+   "area": "Synchronization",
+   "name": "Node override is kept while the cluster value changes",
+   "ok": true,
+   "seconds": 12.7,
+   "detail": ""
+  },
+  {
+   "area": "Synchronization",
+   "name": "Failed application is reported and working lists stay active",
+   "ok": true,
+   "seconds": 11.9,
+   "detail": ""
+  },
+  {
+   "area": "Synchronization",
+   "name": "Configuration rollback",
+   "ok": true,
+   "seconds": 9.3,
+   "detail": ""
+  },
+  {
+   "area": "Synchronization",
+   "name": "Two people editing the same setting: the second is told",
+   "ok": true,
+   "seconds": 0.0,
+   "detail": "someone else changed this setting first; reload and review the current value"
+  },
+  {
+   "area": "Synchronization",
+   "name": "Offline node catches up",
+   "ok": true,
+   "seconds": 17.3,
+   "detail": "3 s after power-on"
+  },
+  {
+   "area": "DNS",
+   "name": "UDP and TCP resolution, including a truncated answer",
+   "ok": true,
+   "seconds": 0.9,
+   "detail": ""
+  },
+  {
+   "area": "DNS",
+   "name": "Local recursion from the root, DNSSEC accepted and rejected",
+   "ok": true,
+   "seconds": 0.9,
+   "detail": "root, TLD and domain zones signed with ECDSA; a zone with a wrong DS record is refused"
+  },
+  {
+   "area": "DNS",
+   "name": "Rebinding protection",
+   "ok": true,
+   "seconds": 0.1,
+   "detail": ""
+  },
+  {
+   "area": "DNS",
+   "name": "Local records of other types",
+   "ok": true,
+   "seconds": 9.0,
+   "detail": ""
+  },
+  {
+   "area": "DNS",
+   "name": "Invalid resolver settings are refused before they reach a node",
+   "ok": true,
+   "seconds": 0.0,
+   "detail": "Recursive resolver: x.lan. TXT \"\\\"a\\\"'\\n  interface: 0.0.0.0\" is not a valid record"
+  },
+  {
+   "area": "DNS",
+   "name": "Cluster manager failure does not affect DNS",
+   "ok": true,
+   "seconds": 0.6,
+   "detail": ""
+  },
+  {
+   "area": "Virtual IPs",
+   "name": "Two addresses are held by two different nodes",
+   "ok": true,
+   "seconds": 14.5,
+   "detail": "10.77.0.102 on n1, 10.77.0.103 on n2"
+  },
+  {
+   "area": "Virtual IPs",
+   "name": "Controlled move to a chosen node",
+   "ok": true,
+   "seconds": 9.4,
+   "detail": "moved to n2 in 1.8 s and stayed"
+  },
+  {
+   "area": "Virtual IPs",
+   "name": "AdGuard Home fails: the address moves",
+   "ok": true,
+   "seconds": 12.9,
+   "detail": "n2 to n1, longest gap seen by a client 2.7 s"
+  },
+  {
+   "area": "Virtual IPs",
+   "name": "AdGuard Home runs but does not answer: treated as unhealthy",
+   "ok": true,
+   "seconds": 12.6,
+   "detail": "process frozen on n1, address moved to n2, gap 6.5 s"
+  },
+  {
+   "area": "Virtual IPs",
+   "name": "Recursive resolver fails: the address moves, other nodes unaffected",
+   "ok": true,
+   "seconds": 17.7,
+   "detail": "n2 to n1, gap 1.4 s"
+  },
+  {
+   "area": "Virtual IPs",
+   "name": "Whole node lost: the address moves",
+   "ok": true,
+   "seconds": 8.9,
+   "detail": "n3 to n2, gap 2.6 s"
+  },
+  {
+   "area": "Virtual IPs",
+   "name": "Failover works while every cluster manager is stopped",
+   "ok": true,
+   "seconds": 15.5,
+   "detail": "n1 to n2, gap 2.9 s"
+  },
+  {
+   "area": "Virtual IPs",
+   "name": "Several consecutive failures",
+   "ok": true,
+   "seconds": 14.9,
+   "detail": "n2, n1 and n3 failed in turn; n4 served both addresses"
+  },
+  {
+   "area": "Virtual IPs",
+   "name": "Planned maintenance moves addresses and DNS keeps answering",
+   "ok": true,
+   "seconds": 8.8,
+   "detail": ""
+  },
+  {
+   "area": "Virtual IPs",
+   "name": "Duplicate address on the network is reported",
+   "ok": true,
+   "seconds": 66.7,
+   "detail": ""
+  },
+  {
+   "area": "Virtual IPs",
+   "name": "Address outside the network is refused",
+   "ok": true,
+   "seconds": 0.0,
+   "detail": "172.31.0.5/24 is not on the same network as interface eth0 of n1. Virtual addresses only work within one Layer 2 network"
+  },
+  {
+   "area": "Cluster",
+   "name": "LAN discovery finds an unconfigured machine, and grants it nothing",
+   "ok": true,
+   "seconds": 12.4,
+   "detail": "n5 saw cluster \u201cLab\u201d and the cluster saw n5"
+  },
+  {
+   "area": "Security",
+   "name": "Enrollment is refused with a wrong, used, expired or foreign token",
+   "ok": true,
+   "seconds": 0.7,
+   "detail": "wrong secret: the enrollment token is invalid, expired or already used; other cluster: .14:8444: the server is not the cluster named by this enrollment token"
+  },
+  {
+   "area": "Security",
+   "name": "Setup page is locked without the code from the machine",
+   "ok": true,
+   "seconds": 0.0,
+   "detail": ""
+  },
+  {
+   "area": "Cluster",
+   "name": "Leader failure: another voter takes over and accepts changes",
+   "ok": true,
+   "seconds": 11.7,
+   "detail": "n2 killed, n3 led after 5.1 s; n2 returned as a follower and caught up"
+  },
+  {
+   "area": "Cluster",
+   "name": "Leadership transfer",
+   "ok": true,
+   "seconds": 0.0,
+   "detail": ""
+  },
+  {
+   "area": "Cluster",
+   "name": "Network partition: minority stops accepting changes, DNS continues, no second cluster",
+   "ok": false,
+   "seconds": 0.1,
+   "detail": "RuntimeError: docker exec n1 bash -c \"iptables -A INPUT -s 10.77.0.12 -p tcp -j DROP; iptables -A OUTPUT -d 10.77.0.12 -p tcp -j DROP\"\nbash: line 1: iptables: command not found\nbash: line 1: iptables: command not found\n"
+  },
+  {
+   "area": "Cluster",
+   "name": "Loss of quorum: DNS, filtering, recursion and sign-in continue; changes resume later",
+   "ok": true,
+   "seconds": 20.5,
+   "detail": "also after restarting the surviving node"
+  },
+  {
+   "area": "Cluster",
+   "name": "All nodes lose power at once",
+   "ok": true,
+   "seconds": 6.6,
+   "detail": "cluster complete again after 6 s"
+  },
+  {
+   "area": "Cluster",
+   "name": "Fifth node joins; five voters are chosen",
+   "ok": true,
+   "seconds": 25.2,
+   "detail": ""
+  },
+  {
+   "area": "Cluster",
+   "name": "Snapshot and restore of consensus state",
+   "ok": true,
+   "seconds": 13.2,
+   "detail": "replayed from the consensus log without the saved copy"
+  },
+  {
+   "area": "Security",
+   "name": "Certificate rotation without interruption",
+   "ok": true,
+   "seconds": 6.3,
+   "detail": ""
+  },
+  {
+   "area": "Security",
+   "name": "Removed node cannot authenticate again, even with its old certificate",
+   "ok": true,
+   "seconds": 0.9,
+   "detail": "alert bad certificate"
+  },
+  {
+   "area": "Security",
+   "name": "Certificate from another authority is rejected",
+   "ok": true,
+   "seconds": 0.5,
+   "detail": "also without any certificate"
+  },
+  {
+   "area": "Security",
+   "name": "Roles, API tokens and sessions",
+   "ok": true,
+   "seconds": 3.8,
+   "detail": "accounts created on n1 worked on n2 and n3; revocation was immediate on every node"
+  },
+  {
+   "area": "Security",
+   "name": "CSRF, anonymous access and login throttling",
+   "ok": false,
+   "seconds": 0.2,
+   "detail": "URLError: <urlopen error [Errno 111] Connection refused>"
+  },
+  {
+   "area": "Security",
+   "name": "Input that tries to run commands is refused",
+   "ok": false,
+   "seconds": 0.6,
+   "detail": "AssertionError: expected HTTP 422, but the request was accepted"
+  },
+  {
+   "area": "Security",
+   "name": "No secrets in logs, transactions, diagnostics or plain backups",
+   "ok": false,
+   "seconds": 1.7,
+   "detail": "E: 422 sql: Scan error on column index 0, name \"idx\": converting driver.Value type int64 (\"-1\") to a uint64: invalid syntax"
+  },
+  {
+   "area": "Security",
+   "name": "Encrypted backup: needs its passphrase, restores configuration",
+   "ok": true,
+   "seconds": 12.7,
+   "detail": "a damaged archive was detected: the backup is damaged: archive/tar: invalid tar header"
+  },
+  {
+   "area": "Telemetry",
+   "name": "Queries of all nodes in one search, with filters and export",
+   "ok": true,
+   "seconds": 6.0,
+   "detail": "health checks are excluded; the blocked malware domain raised a security event"
+  },
+  {
+   "area": "Telemetry",
+   "name": "Live stream carries queries from other nodes",
+   "ok": true,
+   "seconds": 9.6,
+   "detail": "6.5 s after the query on n3"
+  },
+  {
+   "area": "Telemetry",
+   "name": "Offline node is shown as missing, not as zero",
+   "ok": true,
+   "seconds": 14.3,
+   "detail": ""
+  },
+  {
+   "area": "Telemetry",
+   "name": "DNS tunnel and DNS bypass are detected",
+   "ok": true,
+   "seconds": 6.1,
+   "detail": "both raised"
+  },
+  {
+   "area": "Telemetry",
+   "name": "Notifications: delivered once, repeats held back",
+   "ok": false,
+   "seconds": 0.1,
+   "detail": "RuntimeError: docker exec n1 bash -c \"mkdir -p /lab; cat > /lab/hook.py <<X\\nimport http.server,json\\nclass H(http.server.BaseHTTPRequestHandler):\\n  def do_POST(s):\\n    b=s.rfile.read(int(s.headers[\\\"Content-Length\\\"])); open(\\\"/lab/hook.log\\\",\\\"a\\\").write(json.dumps({\\\"path\\\":s.path,\\\"key\\\":s.headers.get(\\\"X-Monita-Key\\\"),\\\"body\\\":json.loads(b)})+\\\"\\\\n\\\"); s.send_response(200); s.end_headers()\\n  def log_message(*a): pass\\nhttp.server.HTTPServer((\\\"0.0.0.0\\\",9099),H).serve_forever()\\nX\\nrm -f /lab/hook.log; systemd-run --unit=hook python3 /lab/hook.py\"\nbash: line 1: warning: here-document at line 1 delimited by end-of-file (wanted `Xnimport')\nbash: -c: line 1: syntax error near unexpected token `('\nbash: -c: line 1: `mkdir -p /lab; cat > /lab/hook.py <<X\\nimport http.server,json\\nclass H(http.server.BaseHTTPRequestHandler):\\n  def do_POST(s):\\n    b=s.rfile.read(int(s.headers[\"Content-Length\"])); open(\"/lab/hook.log\",\"a\").write(json.dumps({\"path\":s.path,\"key\":s.headers.get(\"X-Monita-Key\"),\"body\":json.loads(b)})+\"\\n\"); s.send_response(200); s.end_headers()\\n  def log_message(*a): pass\\nhttp.server.HTTPServer((\"0.0.0.0\",9099),H).serve_forever()\\nX\\nrm -f /lab/hook.log; systemd-run --unit=hook python3 /lab/hook.py'\n"
+  },
+  {
+   "area": "Installation",
+   "name": "Port conflict: clear message and complete rollback",
+   "ok": true,
+   "seconds": 14.3,
+   "detail": "Error: port 53 is used by python3; stop it and try again"
+  },
+  {
+   "area": "Installation",
+   "name": "Interrupted installation can be repeated",
+   "ok": true,
+   "seconds": 21.0,
+   "detail": ""
+  },
+  {
+   "area": "Cluster",
+   "name": "Single-node cluster",
+   "ok": true,
+   "seconds": 0.1,
+   "detail": ""
+  },
+  {
+   "area": "Installation",
+   "name": "Upgrade keeps identity and configuration",
+   "ok": true,
+   "seconds": 1.9,
+   "detail": ""
+  },
+  {
+   "area": "Installation",
+   "name": "Uninstall keeps DNS; purge removes data",
+   "ok": true,
+   "seconds": 6.3,
+   "detail": ""
+  },
+  {
+   "area": "Installation",
+   "name": "Adopting an existing AdGuard Home preserves everything",
+   "ok": false,
+   "seconds": 17.3,
+   "detail": "RuntimeError: docker exec n6 bash -c \"cat /opt/AdGuardHome/AdGuardHome.yaml\"\ncat: /opt/AdGuardHome/AdGuardHome.yaml: No such file or directory\n"
+  },
+  {
+   "area": "Installation",
+   "name": "Existing AdGuard Home joins only after differences are accepted",
+   "ok": false,
+   "seconds": 17.4,
+   "detail": "RuntimeError: docker exec n6 bash -c \"cat /opt/AdGuardHome/AdGuardHome.yaml\"\ncat: /opt/AdGuardHome/AdGuardHome.yaml: No such file or directory\n"
+  },
+  {
+   "area": "Installation",
+   "name": "Nonstandard AdGuard Home directory",
+   "ok": false,
+   "seconds": 12.6,
+   "detail": "AssertionError: {'present': False, 'binary': '', 'workDir': '', 'configPath': '', 'service': '', 'running': False, 'container': False, 'url': '', 'dnsBind': None, 'dnsPort': 0, 'users': None, 'version': '', 'notes': None}"
+  },
+  {
+   "area": "Updates",
+   "name": "Rolling update of this application, one node at a time",
+   "ok": false,
+   "seconds": 54.4,
+   "detail": "AssertionError: "
+  },
+  {
+   "area": "Updates",
+   "name": "Tampered update is refused and the plan stops",
+   "ok": false,
+   "seconds": 26.7,
+   "detail": "AssertionError: "
+  },
+  {
+   "area": "Updates",
+   "name": "New version that does not start is rolled back",
+   "ok": true,
+   "seconds": 391.9,
+   "detail": "n3 returned to 1.0.1 by itself; the other three nodes were not touched"
+  },
+  {
+   "area": "Recovery",
+   "name": "Permanent loss of the majority: rebuild from one node, others must rejoin",
+   "ok": true,
+   "seconds": 19.3,
+   "detail": "Recovered cluster \"Lab\" at revision 35 (generation 2). Start the service again."
+  }
+ ]
+}

@@ -66,7 +66,7 @@ function Users() {
 
 function Sessions() {
   const q = useApi<Any[]>('/sessions', ['settings'])
-  return <Data q={q}>{d => { const all = d.flatMap(n => (n.data ?? []).map((s: Any) => ({ ...s, node: n.name }))).sort((a, b) => b.seen - a.seen); return <><Missing items={d.filter(n => !n.ok)} /><div class="panel overflow-x-auto"><table class="tbl"><thead><tr><th>User</th><th>From</th><th>Node</th><th>Last used</th><th></th></tr></thead><tbody>{all.map(s => <tr key={s.id}><td class="font-semibold">{s.user}</td><td class="mono">{s.ip}<div class="hint font-sans">{s.agent}</div></td><td>{s.node}</td><td>{ago(s.seen)}</td><td class="num">{s.id === getMe().session ? <span class="hint">This session</span> : <Button small onClick={async () => { try { await api('DELETE', '/sessions/' + s.id); toast('Session ended'); await q.reload() } catch (e) { toast((e as Error).message, 'bad') } }}>End session</Button>}</td></tr>)}</tbody></table></div></> }}</Data>
+  return <Data q={q}>{d => { const all = d.flatMap(n => (n.data ?? []).map((s: Any) => ({ ...s, node: n.name }))).sort((a, b) => b.seen - a.seen); return <><Missing items={d.filter(n => !n.ok)} /><div class="panel overflow-x-auto"><table class="tbl"><thead><tr><th>User</th><th>From</th><th>Node</th><th>Last used</th><th></th></tr></thead><tbody>{all.map(s => <tr key={s.id}><td class="font-semibold">{s.user}</td><td class="mono">{s.ip}<div class="hint font-sans whitespace-nowrap" title={s.agent}>{device(s.agent)}</div></td><td>{s.node}</td><td>{ago(s.seen)}</td><td class="num">{s.id === getMe().session ? <span class="hint">This session</span> : <Button small onClick={async () => { try { await api('DELETE', '/sessions/' + s.id); toast('Session ended'); await q.reload() } catch (e) { toast((e as Error).message, 'bad') } }}>End session</Button>}</td></tr>)}</tbody></table></div></> }}</Data>
 }
 
 function Account() {
@@ -83,4 +83,11 @@ function Account() {
       : qr ? <form class="grid sm:grid-cols-[auto_1fr] gap-6 items-start" onSubmit={e => { e.preventDefault(); void mf.run(async () => { const r = await api('POST', '/auth/mfa/enable', { pending: m.pending, code: m.code ?? '' }); setM(r); await refresh() }) }}><svg width="190" height="190" viewBox={`-3 -3 ${qr.getModuleCount() + 6} ${qr.getModuleCount() + 6}`} role="img" aria-label="QR code for your authenticator app" class="bg-[#fff] rounded" shape-rendering="crispEdges"><rect x="-3" y="-3" width="100%" height="100%" fill="#fff" /><path fill="#000" d={Array.from({ length: qr.getModuleCount() }, (_, y) => Array.from({ length: qr.getModuleCount() }, (_, x) => qr.isDark(y, x) ? `M${x} ${y}h1v1h-1z` : '').join('')).join('')} /></svg>
         <div class="grid gap-3 max-w-sm"><p>Scan this with an authenticator app, or enter the key by hand:</p><p class="mono select-all">{m.uri.match(/secret=([A-Z2-7]+)/)[1]}</p><Input label="Code shown by the app" mono autocomplete="one-time-code" required value={m.code ?? ''} onChange={code => setM({ ...m, code })} /><div><Button type="submit" kind="primary" busy={mf.busy}>Turn on</Button></div></div></form>
       : <><p class="mb-3 max-w-[46rem]">Ask for a code from an authenticator app in addition to your password.</p><Button busy={mf.busy} onClick={() => void mf.run(async () => setM(await api('POST', '/auth/mfa/start', {})))}>Set up</Button></>}</Section></>
+}
+
+/** Short name for a browser identification string. */
+function device(a = '') {
+  const b = ([['Edg/', 'Edge'], ['OPR/', 'Opera'], ['Firefox/', 'Firefox'], ['Chrome/', 'Chrome'], ['Safari/', 'Safari']] as const).find(x => a.includes(x[0]))?.[1]
+  const o = ([['Windows', 'Windows'], ['Android', 'Android'], ['iPhone', 'iPhone'], ['iPad', 'iPad'], ['Mac OS', 'macOS'], ['Linux', 'Linux']] as const).find(x => a.includes(x[0]))?.[1]
+  return b ? o ? `${b} on ${o}` : b : a.slice(0, 40)
 }

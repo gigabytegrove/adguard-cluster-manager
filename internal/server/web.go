@@ -357,8 +357,10 @@ func (a *App) knownNode(id string) error {
 }
 
 func publicSettings(s model.Settings) model.Settings {
-	s.Channels = slices.Clone(s.Channels)
+	s.Channels = append([]model.Channel{}, s.Channels...) // never null, which the interface could not list
 	for i := range s.Channels {
+		s.Channels[i].Events = append([]string{}, s.Channels[i].Events...)
+		s.Channels[i].To = append([]string{}, s.Channels[i].To...)
 		if s.Channels[i].SecretSealed != "" {
 			s.Channels[i].SecretSealed = secret.Mask
 		}
@@ -1022,7 +1024,7 @@ func (a *App) apiRoutes(public func(string, handler), need func(string, string, 
 		return collect(fan[[]store.Event](a, r.Context(), nil, "events", page{Class: r.URL.Query().Get("class"), Before: qInt(r, "before"), Limit: 200}), func(x, y store.Event) bool { return x.TS > y.TS }, 200), nil
 	})
 	need(O, "GET /audit", func(_ http.ResponseWriter, r *http.Request) (any, error) {
-		return a.DB.Audits(r.Context(), uint64(qInt(r, "before")), 200)
+		return a.DB.Audits(r.Context(), qInt(r, "before"), 200)
 	})
 
 	// Virtual addresses.

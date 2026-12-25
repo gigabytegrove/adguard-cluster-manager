@@ -12,6 +12,7 @@ type hub struct {
 	mu   sync.Mutex
 	subs map[chan Msg]struct{}
 	qs   map[chan store.Query]struct{}
+	wake chan struct{} // someone started watching, so collect at once
 }
 type Msg struct {
 	Topic string `json:"topic"`
@@ -19,7 +20,7 @@ type Msg struct {
 }
 
 func newHub() *hub {
-	return &hub{subs: map[chan Msg]struct{}{}, qs: map[chan store.Query]struct{}{}}
+	return &hub{subs: map[chan Msg]struct{}{}, qs: map[chan store.Query]struct{}{}, wake: make(chan struct{}, 1)}
 }
 
 func (h *hub) send(topic string, data any) {
@@ -44,6 +45,10 @@ func (h *hub) queries() (chan store.Query, func()) {
 	h.mu.Lock()
 	h.qs[c] = struct{}{}
 	h.mu.Unlock()
+	select {
+	case h.wake <- struct{}{}:
+	default:
+	}
 	return c, func() { h.mu.Lock(); delete(h.qs, c); h.mu.Unlock() }
 }
 func (h *hub) sendQueries(l []store.Query) {
