@@ -230,7 +230,7 @@ func (a *App) startCluster(bootstrap bool) error {
 	a.mux.SetIdentity(i)
 	_ = a.loadCert()
 	a.applied.start(a)
-	fsm := consensus.NewFSM(a.applied.push)
+	fsm := consensus.NewFSM(a.stateCache(), a.applied.push)
 	a.setFSM(fsm)
 	c, err := consensus.Start(a.Cfg.NodeID, a.Paths.Raft(), a.Cfg.ClusterAddr, a.mux, fsm, bootstrap, a.Log)
 	if err != nil {
@@ -247,7 +247,9 @@ func (a *App) startCluster(bootstrap bool) error {
 	c.Healthy = a.peerHealthy
 	a.cl.Store(c)
 	ctx, stop := context.WithCancel(a.ctx)
-	a.clStop = stop
+	saved := make(chan struct{})
+	go func() { fsm.Persist(ctx.Done()); close(saved) }()
+	a.clStop = func() { stop(); <-saved }
 	go a.leaderLoop(ctx, c)
 	go a.watchCluster(ctx, c)
 	go a.peerLoop(ctx)
@@ -257,6 +259,8 @@ func (a *App) startCluster(bootstrap bool) error {
 	go a.metricLoop(ctx)
 	return nil
 }
+
+func (a *App) stateCache() string { return filepath.Join(a.Paths.Data, "state.json") }
 
 func (a *App) stopCluster(handover bool) {
 	a.clMu.Lock()
@@ -462,11 +466,12 @@ func (a *App) onApplied(x appliedCmd) {
 		}
 		_ = json.Unmarshal(x.c.Data, &p)
 		if time.Since(x.c.At) < time.Minute && a.C() != nil && a.C().IsLeader() {
-			if op == "node.enroll" {
-				a.event("node.joined", "cluster", "info", p.Node.Name+" joined the cluster", "", p.Node.ID)
-			} else {
-				a.event("node.removed", "cluster", "info", "A node was removed and its access revoked", p.ID, p.ID)
+			// The log is replayed after a restart; the identifier keeps the event unique.
+			e := store.Event{ID: fmt.Sprintf("ev_log%d", x.index), TS: x.c.At.UnixMilli(), Kind: "node.joined", Class: "cluster", Severity: "info", Title: p.Node.Name + " joined the cluster", Subject: p.Node.ID}
+			if op == "node.remove" {
+				e.Kind, e.Title, e.Detail, e.Subject = "node.removed", "A node was removed and its access revoked", p.ID, p.ID
 			}
+			a.emit(e)
 		}
 	}
 }

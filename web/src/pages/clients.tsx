@@ -1,0 +1,37 @@
+import { useState } from 'preact/hooks'
+import { Any, can, go, useApi, useLocation } from '../lib'
+import { Area, Button, Check, confirmThen, Data, Dialog, Empty, Icon, Input, Missing, Page, Problem, Section, Tabs } from '../ui'
+import { Overridden, useSection } from './config'
+import { engines, SchedulePicker, ServicePicker } from './filtering'
+
+const search = { enabled: false, bing: true, duckduckgo: true, ecosia: true, google: true, pixabay: true, yandex: true, youtube: true }
+const fresh = (id = '', name = '') => ({ name, ids: id ? [id] : [], tags: [], upstreams: [], use_global_settings: true, filtering_enabled: true, parental_enabled: false, safebrowsing_enabled: false, safe_search: search, use_global_blocked_services: true, blocked_services: [], blocked_services_schedule: { time_zone: 'UTC' }, ignore_querylog: false, ignore_statistics: false, upstreams_cache_enabled: false, upstreams_cache_size: 0 })
+
+export function Clients() {
+  const tab = useLocation().query.get('tab') ?? 'policies'
+  const s = useSection<Any[]>('clients')
+  const auto = useApi<Any[]>('/clients/discovered', [], 60000)
+  const [e, setE] = useState<Any>(null)
+  const op = can('operator')
+  const tags: string[] = auto.data?.find(n => n.ok)?.data.supported_tags ?? []
+  const seen = new Map<string, Any>()
+  for (const n of auto.data ?? []) for (const c of n.ok ? n.data.auto_clients ?? [] : []) { const x = seen.get(c.ip) ?? { ...c, nodes: [] }; x.name ||= c.name; x.nodes.push(n.name); seen.set(c.ip, x) }
+  const save = async () => { const { i, ...c } = e; const l = [...s.value!]; if (i === undefined) l.push(c); else l[i] = c; if (await s.save(l, `Saved client ${c.name}`)) setE(null) }
+  const set = (p: Any) => setE({ ...e, ...p })
+  return <Page title="Clients" about="Give a device its own filtering rules. They follow the device to whichever node answers it." actions={op && <Button kind="primary" onClick={() => setE(fresh())}>Add client</Button>}>
+    <Tabs value={tab} onChange={t => go('/clients?tab=' + t, true)} tabs={[['policies', 'Client policies'], ['seen', 'Seen on the network']]} />
+    {tab === 'policies' && <Data q={s.q}>{() => s.value && <>{!e && <Problem text={s.error} />}<Overridden s={s} /><div class="panel overflow-x-auto">{s.value.length ? <table class="tbl"><thead><tr><th>Client</th><th>Identified by</th><th>Filtering</th><th>Services</th><th></th></tr></thead><tbody>{s.value.map((c, i) => <tr key={c.name}><td><b class="font-semibold">{c.name}</b>{c.tags.length > 0 && <div class="hint">{c.tags.map((t: string) => t.replace('_', ' ')).join(', ')}</div>}</td><td class="mono">{c.ids.join(', ')}</td><td>{c.use_global_settings ? 'Cluster settings' : c.filtering_enabled ? 'Own settings' : 'Not filtered'}</td><td>{c.use_global_blocked_services ? 'Cluster selection' : c.blocked_services.length + ' blocked'}</td><td class="num whitespace-nowrap">{op && <><Button small kind="quiet" aria-label={'Edit ' + c.name} onClick={() => setE({ ...structuredClone(c), i })}><Icon n="edit" /></Button><Button small kind="quiet" aria-label={'Delete ' + c.name} onClick={() => confirmThen({ title: `Delete ${c.name}?`, body: 'The device returns to the cluster settings.', action: 'Delete', danger: true, run: async () => { if (!await s.save(s.value!.filter((_, k) => k !== i), `Deleted client ${c.name}`, 'Deleted')) throw new Error('Reload the page and try again.') } })}><Icon n="trash" /></Button></>}</td></tr>)}</tbody></table> : <Empty>No client policies yet. Every device uses the cluster settings.</Empty>}</div></>}</Data>}
+    {tab === 'seen' && <Data q={auto}>{d => <><Missing items={d.filter(n => !n.ok)} /><Section title="Seen on the network" flush about="Devices that the nodes noticed. Nothing here is copied between nodes.">{seen.size ? <table class="tbl"><thead><tr><th>Address</th><th>Name</th><th>Learned from</th><th>Seen by</th><th></th></tr></thead><tbody>{[...seen.values()].map(c => <tr key={c.ip}><td class="mono">{c.ip}</td><td>{c.name || <span class="text-dim">unknown</span>}</td><td>{c.source}</td><td>{c.nodes.join(', ')}</td><td class="num">{op && s.value && !s.value.some(x => x.ids.includes(c.ip)) && <Button small onClick={() => setE(fresh(c.ip, c.name))}>Create policy</Button>}</td></tr>)}</tbody></table> : <Empty>No devices seen yet.</Empty>}</Section></>}</Data>}
+    {e && <Dialog title={e.i === undefined ? 'Add client' : 'Edit ' + e.name} wide onClose={() => setE(null)} footer={<><Button onClick={() => setE(null)}>Cancel</Button><Button kind="primary" busy={s.busy} disabled={!e.name} onClick={() => void save()}>Save for all nodes</Button></>}>
+      <Problem text={s.error} />
+      <div class="grid sm:grid-cols-2 gap-4"><Input label="Name" value={e.name} onChange={name => set({ name })} autofocus /><Area label="Identified by" rows={3} hint="IP address, network, MAC address or client ID. One per line." value={e.ids.join('\n')} onChange={v => set({ ids: v.split('\n') })} /></div>
+      <Check label="Use the cluster's filtering settings" checked={e.use_global_settings} onChange={use_global_settings => set({ use_global_settings })} />
+      {!e.use_global_settings && <div class="pl-7 grid sm:grid-cols-2 gap-2"><Check label="Use lists and rules" checked={e.filtering_enabled} onChange={filtering_enabled => set({ filtering_enabled })} /><Check label="Check for malware online" checked={e.safebrowsing_enabled} onChange={safebrowsing_enabled => set({ safebrowsing_enabled })} /><Check label="Block adult content online" checked={e.parental_enabled} onChange={parental_enabled => set({ parental_enabled })} /><Check label="Force safe search" checked={e.safe_search.enabled} onChange={enabled => set({ safe_search: { ...e.safe_search, enabled } })} />
+        {e.safe_search.enabled && <div class="sm:col-span-2 flex flex-wrap gap-x-5 gap-y-1.5">{engines.map(([k, l]) => <Check key={k} label={<span class="font-normal">{l}</span>} checked={e.safe_search[k]} onChange={v => set({ safe_search: { ...e.safe_search, [k]: v } })} />)}</div>}</div>}
+      <Check label="Use the cluster's blocked services" checked={e.use_global_blocked_services} onChange={use_global_blocked_services => set({ use_global_blocked_services })} />
+      {!e.use_global_blocked_services && <div class="pl-7"><ServicePicker ids={e.blocked_services} onChange={blocked_services => set({ blocked_services })} /><h3 class="mt-4 mb-2">Pause blocking at these times</h3><SchedulePicker value={e.blocked_services_schedule} onChange={blocked_services_schedule => set({ blocked_services_schedule })} /></div>}
+      <details><summary class="font-medium">Upstream servers, logging and tags</summary><div class="grid sm:grid-cols-2 gap-4 mt-3"><Area label="Own upstream servers" rows={3} hint="Leave empty to use the cluster's. One per line." value={e.upstreams.join('\n')} onChange={v => set({ upstreams: v.split('\n') })} /><div class="grid gap-2 content-start"><Check label="Keep out of the query log" checked={e.ignore_querylog} onChange={ignore_querylog => set({ ignore_querylog })} /><Check label="Keep out of statistics" checked={e.ignore_statistics} onChange={ignore_statistics => set({ ignore_statistics })} /></div>
+        <div class="sm:col-span-2 flex flex-wrap gap-x-5 gap-y-1.5">{tags.map(t => <Check key={t} label={<span class="font-normal">{t.replace('_', ' ')}</span>} checked={e.tags.includes(t)} onChange={v => set({ tags: v ? [...e.tags, t] : e.tags.filter((x: string) => x !== t) })} />)}</div></div></details>
+    </Dialog>}
+  </Page>
+}

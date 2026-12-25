@@ -313,7 +313,7 @@ func Recover(nodeID, dir, advertise string, now time.Time) (*model.State, error)
 		return nil, err
 	}
 	defer st.Close()
-	fsm := NewFSM(nil)
+	fsm := NewFSM("", nil)
 	_, tr := raft.NewInmemTransport(raft.ServerAddress(advertise))
 	conf := raft.Configuration{Servers: []raft.Server{{ID: raft.ServerID(nodeID), Address: raft.ServerAddress(advertise)}}}
 	d, _ := json.Marshal(Key{ID: nodeID})

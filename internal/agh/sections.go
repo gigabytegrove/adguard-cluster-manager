@@ -127,6 +127,9 @@ type LogConfig struct {
 	Interval       float64  `json:"interval"`
 	Ignored        []string `json:"ignored"`
 	IgnoredEnabled bool     `json:"ignored_enabled"`
+	// HealthLogged appears only in values read from a node whose log still
+	// records health checks, so the difference triggers a correction.
+	HealthLogged bool `json:"health_logged,omitempty"`
 }
 type QueryLogConfig struct {
 	LogConfig
@@ -645,6 +648,7 @@ func normAccess(v *Access) error {
 const healthIgnore = "||" + brand.HealthZone + "^"
 
 func hideHealth(l *LogConfig) {
+	l.HealthLogged = false
 	l.Ignored = slices.DeleteFunc(sorted(l.Ignored), func(s string) bool { return s == healthIgnore })
 	if len(l.Ignored) == 0 {
 		l.IgnoredEnabled = false
@@ -666,11 +670,21 @@ func normLogging(v *Logging) error {
 	return nil
 }
 
-func getLogging(ctx context.Context, c *Client) (v Logging, err error) {
-	if err = c.Do(ctx, "GET", "/querylog/config", nil, &v.QueryLog); err == nil {
-		err = c.Do(ctx, "GET", "/stats/config", nil, &v.Stats)
+func readLogging(ctx context.Context, c *Client) (any, error) {
+	var v Logging
+	if err := c.Do(ctx, "GET", "/querylog/config", nil, &v.QueryLog); err != nil {
+		return nil, err
 	}
-	return
+	if err := c.Do(ctx, "GET", "/stats/config", nil, &v.Stats); err != nil {
+		return nil, err
+	}
+	counted := func(l LogConfig) bool {
+		return !slices.Contains(l.Ignored, healthIgnore) && (l.IgnoredEnabled || len(l.Ignored) == 0)
+	}
+	q, s := counted(v.QueryLog.LogConfig), counted(v.Stats)
+	_ = normLogging(&v)
+	v.QueryLog.HealthLogged, v.Stats.HealthLogged = q, s
+	return v, nil
 }
 
 func applyLogging(ctx context.Context, c *Client, _, want json.RawMessage) error {
@@ -678,6 +692,7 @@ func applyLogging(ctx context.Context, c *Client, _, want json.RawMessage) error
 	if err != nil {
 		return err
 	}
+	v.QueryLog.HealthLogged, v.Stats.HealthLogged = false, false
 	v.QueryLog.LogConfig, v.Stats = showHealth(v.QueryLog.LogConfig), showHealth(v.Stats)
 	return errors.Join(c.Do(ctx, "PUT", "/querylog/config/update", v.QueryLog, nil), c.Do(ctx, "PUT", "/stats/config/update", v.Stats, nil))
 }
@@ -729,7 +744,7 @@ var Sections = []Section{
 		return c.Do(ctx, "PUT", "/blocked_services/update", want, nil)
 	}, norm(normServices)},
 	{"clients", "Client policies", readNorm(getClients, normClients), applyClients, norm(normClients)},
-	{"logging", "Query log and statistics", readNorm(getLogging, normLogging), applyLogging, norm(normLogging)},
+	{"logging", "Query log and statistics", readLogging, applyLogging, norm(normLogging)},
 	{"protection", "Protection", readNorm(getProtection, ok[Protection]), func(ctx context.Context, c *Client, _, want json.RawMessage) error {
 		return c.Do(ctx, "POST", "/protection", want, nil)
 	}, norm(ok[Protection])},

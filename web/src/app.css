@@ -1,0 +1,114 @@
+@import "tailwindcss" source("./");
+
+@font-face { font-family: "Hyper"; src: url("/assets/sans.woff2") format("woff2"); font-weight: 200 800; font-display: swap }
+@font-face { font-family: "HyperMono"; src: url("/assets/mono.woff2") format("woff2"); font-weight: 200 800; font-display: swap }
+
+@custom-variant dark (&:where([data-theme=dark], [data-theme=dark] *));
+
+@theme inline {
+  --color-*: initial;
+  --color-bg: var(--bg); --color-surface: var(--surface); --color-sunken: var(--sunken); --color-ink: var(--ink); --color-dim: var(--dim);
+  --color-line: var(--line); --color-line2: var(--line2); --color-accent: var(--accent); --color-accentink: var(--accentink); --color-tint: var(--tint);
+  --color-leaf: var(--leaf); --color-side: var(--side); --color-side2: var(--side2); --color-sideink: var(--sideink); --color-white: #fff;
+  --color-copper: var(--copper); --color-coppertint: var(--coppertint); --color-coppertext: var(--coppertext); --color-ok: var(--ok); --color-warn: var(--warn); --color-warntint: var(--warntint);
+  --color-err: var(--err); --color-errtint: var(--errtint); --color-transparent: transparent;
+  --font-sans: "Hyper", system-ui, sans-serif; --font-mono: "HyperMono", ui-monospace, monospace;
+  --radius-sm: 4px; --radius: 7px; --radius-md: 9px; --radius-lg: 13px;
+  --shadow-card: var(--shadow); --shadow-pop: 0 12px 40px -8px rgb(8 30 20 / .35);
+}
+
+:root {
+  --bg: #EDF3EF; --surface: #FFFFFF; --sunken: #F3F7F4; --ink: #14231B; --dim: #536459; --line: #DCE6DF; --line2: #7A8D81;
+  --accent: #17724A; --accentink: #FFFFFF; --tint: #DFF2E6; --leaf: #3FB871; --side: #0D2C1F; --side2: #174230; --sideink: #C6DDCF;
+  --copper: #C9762F; --coppertint: #FCEBDB; --coppertext: #8A4A17; --chart: #0A6B45; --chart2: #C9762F;
+  --ok: #17724A; --warn: #855300; --warntint: #FDF1D6; --err: #B42318; --errtint: #FDE9E6; color-scheme: light;
+  --shadow: 0 1px 2px rgb(13 44 31 / .05), 0 10px 28px -16px rgb(13 44 31 / .22);
+}
+@media (prefers-color-scheme: dark) { :root:not([data-theme=light]) { 
+  --bg: #0C1410; --surface: #15201A; --sunken: #1C2A22; --ink: #E7F0EA; --dim: #9DB0A4; --line: #26372D; --line2: #6A8073;
+  --accent: #62C894; --accentink: #08150E; --tint: #173A29; --leaf: #3FB871; --side: #08100C; --side2: #16301F; --sideink: #B4CCBE;
+  --copper: #D08440; --coppertint: #3A2918; --coppertext: #F0B98C; --chart: #4FA37A; --chart2: #D08440;
+  --ok: #62C894; --warn: #E8B658; --warntint: #362A12; --err: #F48E84; --errtint: #3E1F1C; color-scheme: dark;
+  --shadow: 0 1px 2px rgb(0 0 0 / .3), 0 10px 28px -14px rgb(0 0 0 / .6);
+ } }
+:root[data-theme=dark] { 
+  --bg: #0C1410; --surface: #15201A; --sunken: #1C2A22; --ink: #E7F0EA; --dim: #9DB0A4; --line: #26372D; --line2: #6A8073;
+  --accent: #62C894; --accentink: #08150E; --tint: #173A29; --leaf: #3FB871; --side: #08100C; --side2: #16301F; --sideink: #B4CCBE;
+  --copper: #D08440; --coppertint: #3A2918; --coppertext: #F0B98C; --chart: #4FA37A; --chart2: #D08440;
+  --ok: #62C894; --warn: #E8B658; --warntint: #362A12; --err: #F48E84; --errtint: #3E1F1C; color-scheme: dark;
+  --shadow: 0 1px 2px rgb(0 0 0 / .3), 0 10px 28px -14px rgb(0 0 0 / .6);
+ }
+
+@layer base {
+  html { font-size: 15px }
+  body { @apply bg-bg text-ink font-sans; line-height: 1.45; font-variant-numeric: tabular-nums }
+  h1 { @apply text-[1.75rem] font-bold leading-tight tracking-[-0.015em] }
+  h2 { @apply text-[1.1rem] font-bold leading-snug }
+  h3 { @apply text-base font-semibold }
+  a { @apply text-accent underline underline-offset-2 decoration-1 }
+  :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 2px }
+  button, select, input, textarea { font: inherit; color: inherit }
+  button, summary, select { cursor: pointer }
+  ::selection { background: var(--tint) }
+  dialog { @apply m-auto bg-surface text-ink border border-line rounded-lg p-0 shadow-pop }
+  dialog[open] { animation: rise .18s ease-out }
+  dialog::backdrop { background: rgb(6 20 13 / .55); backdrop-filter: blur(2px) }
+  @media (forced-colors: active) { .switch, input { appearance: auto } }
+  @media (prefers-reduced-motion: reduce) { *, ::before, ::after { animation-duration: .01ms !important; transition-duration: .01ms !important } }
+}
+@layer components {
+  .btn { @apply inline-flex items-center justify-center gap-2 min-h-9 px-4 rounded border border-line bg-surface text-ink font-semibold no-underline whitespace-nowrap shadow-[0_1px_1px_rgb(13_44_31/.06)]; transition: background .15s, border-color .15s, transform .1s, box-shadow .15s }
+  .btn:hover { @apply border-line2 }
+  .btn:active { transform: translateY(1px) }
+  .btn:disabled { @apply opacity-50 cursor-not-allowed; transform: none }
+  .btn-primary { @apply bg-accent text-accentink border-accent; box-shadow: 0 6px 16px -8px var(--accent) }
+  .btn-primary:hover { @apply border-accent; filter: brightness(1.09) }
+  .btn-danger { @apply text-err border-err/40 }
+  .btn-danger:hover { @apply bg-errtint border-err }
+  .btn-quiet { @apply border-transparent bg-transparent text-accent px-2 shadow-none }
+  .btn-quiet:hover { @apply bg-tint border-transparent }
+  .btn-sm { @apply min-h-8 px-3 text-[.92rem] }
+  .input { @apply block w-full min-h-9 px-3 py-1.5 rounded border border-line2/70 bg-surface text-ink; transition: border-color .15s, box-shadow .15s }
+  .input:hover:not(:disabled) { @apply border-line2 }
+  .input:focus { @apply border-accent outline-none; box-shadow: 0 0 0 3px color-mix(in srgb, var(--leaf) 35%, transparent) }
+  .input::placeholder { color: var(--dim) }
+  .input:disabled { @apply bg-sunken text-dim }
+  textarea.input { @apply font-mono text-[.92rem] leading-relaxed }
+  .panel { @apply bg-surface border border-line rounded-lg shadow-card }
+  .tbl { @apply w-full border-collapse text-left }
+  .tbl th { @apply font-semibold text-dim text-[.88rem] px-4 py-2.5 bg-sunken border-b border-line whitespace-nowrap align-bottom }
+  .tbl td { @apply px-4 py-2.5 border-b border-line align-top }
+  .tbl tr:last-child td { @apply border-b-0 }
+  .tbl tbody tr { transition: background .12s }
+  .tbl tbody tr[data-link]:hover { @apply bg-tint/50 cursor-pointer }
+  .num { @apply text-right }
+  .mono { @apply font-mono text-[.93em]; overflow-wrap: anywhere }
+  .hint { @apply text-dim text-[.93rem] }
+  .code { @apply font-mono text-[.86rem] leading-relaxed bg-sunken border border-line rounded p-3 overflow-auto whitespace-pre-wrap; overflow-wrap: anywhere }
+  .tabs { @apply inline-flex max-w-full gap-1 p-1 rounded-md bg-surface border border-line mb-5 overflow-x-auto }
+  .tab { @apply px-3.5 py-1.5 rounded text-dim font-semibold whitespace-nowrap; transition: background .15s, color .15s }
+  .tab:hover { @apply text-ink bg-sunken }
+  .tab[aria-selected=true] { @apply bg-accent text-accentink }
+  .nav { @apply relative flex items-center gap-3 px-3 py-[.42rem] rounded text-sideink no-underline; transition: background .15s, color .15s }
+  .nav svg { @apply opacity-75 }
+  .nav:hover { @apply bg-side2/70 text-white }
+  .nav[aria-current=page] { @apply bg-side2 text-white font-semibold }
+  .nav[aria-current=page] svg { color: var(--leaf); opacity: 1 }
+  .nav[aria-current=page]::before { content: ""; @apply absolute -left-2 top-2 bottom-2 w-1 rounded-r bg-leaf }
+  aside :focus-visible { outline-color: var(--leaf) }
+  .switch { @apply appearance-none relative w-9 h-5 mt-[.1em] rounded-full bg-line2/60 shrink-0 cursor-pointer; transition: background .18s }
+  .switch::before { content: ""; @apply absolute left-0.5 top-0.5 size-4 rounded-full bg-white; box-shadow: 0 1px 3px rgb(0 0 0 / .35); transition: transform .18s }
+  .switch:checked { @apply bg-accent } .switch:checked::before { transform: translateX(1rem) }
+  .switch:disabled { @apply opacity-50 cursor-not-allowed }
+  .skeleton { @apply block h-4 rounded bg-line; animation: glow 1.3s ease-in-out infinite alternate }
+  .dot { @apply inline-grid place-items-center size-[1.15em] rounded-full shrink-0 mt-[.17em] }
+  .flow { stroke-dasharray: 5 9; animation: flow linear infinite }
+  .pulse::after { content: ""; @apply absolute inset-0 rounded-full; background: currentColor; animation: ping 2.4s ease-out infinite }
+  .rise { animation: rise .28s ease-out }
+  .jk { color: var(--accent) } .js { color: var(--coppertext) } .jn { color: var(--ink); font-weight: 600 }
+  .add { background: var(--tint) } .del { background: var(--errtint) }
+}
+@keyframes flow { to { stroke-dashoffset: -140 } }
+@keyframes ping { 0% { transform: scale(1); opacity: .5 } 70%, 100% { transform: scale(2.6); opacity: 0 } }
+@keyframes glow { to { opacity: .35 } }
+@keyframes rise { from { opacity: 0; transform: translateY(6px) } }

@@ -6,12 +6,14 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"os"
 	"slices"
 	"sort"
 	"sync"
 	"time"
 
 	"github.com/gigabytegrove/adguard-cluster-manager/internal/model"
+	"github.com/gigabytegrove/adguard-cluster-manager/internal/secret"
 	"github.com/hashicorp/raft"
 )
 
@@ -44,25 +46,77 @@ type reply struct {
 type FSM struct {
 	mu      sync.RWMutex
 	st      *model.State
-	index   uint64
+	last    *model.State // state saved before a restart, see view
 	onApply func(index uint64, c Command, err error)
+
+	cache string
+	dirty chan struct{}
 }
 
-func NewFSM(onApply func(uint64, Command, error)) *FSM {
-	return &FSM{st: model.NewState(), onApply: onApply}
+// NewFSM creates the state machine. cache names a file that keeps the last applied
+// state. Raft replays its log only after an election, and an election needs the
+// member list for authentication, so without this copy a cluster could not start
+// again after every node lost power. It also keeps sign-in and the last
+// configuration available while there is no majority.
+func NewFSM(cache string, onApply func(uint64, Command, error)) *FSM {
+	f := &FSM{st: model.NewState(), onApply: onApply, cache: cache, dirty: make(chan struct{}, 1)}
+	if b, err := os.ReadFile(cache); err == nil && cache != "" {
+		s := model.NewState()
+		if json.Unmarshal(b, s) == nil && s.Cluster.ID != "" {
+			f.last = s
+		}
+	}
+	return f
+}
+
+// Persist writes the cache after changes until stop closes, then once more.
+func (f *FSM) Persist(stop <-chan struct{}) {
+	save := func() {
+		f.mu.RLock()
+		b, err := json.Marshal(f.view())
+		f.mu.RUnlock()
+		if err == nil {
+			_ = secret.WriteFile(f.cache, b, 0o600)
+		}
+	}
+	for {
+		select {
+		case <-stop:
+			select {
+			case <-f.dirty:
+				save()
+			default:
+			}
+			return
+		case <-f.dirty:
+			save()
+			select { // bursts are written together
+			case <-stop:
+			case <-time.After(500 * time.Millisecond):
+			}
+		}
+	}
+}
+
+// view is the saved state until the replayed log has caught up with it.
+func (f *FSM) view() *model.State {
+	if f.last != nil && f.st.Index < f.last.Index {
+		return f.last
+	}
+	return f.st
 }
 
 // Read gives fn the live state. fn must not modify or retain it.
 func (f *FSM) Read(fn func(*model.State)) {
 	f.mu.RLock()
 	defer f.mu.RUnlock()
-	fn(f.st)
+	fn(f.view())
 }
 
 // Copy returns an independent copy of the state.
 func (f *FSM) Copy() *model.State {
 	f.mu.RLock()
-	b, _ := json.Marshal(f.st)
+	b, _ := json.Marshal(f.view())
 	f.mu.RUnlock()
 	s := model.NewState()
 	_ = json.Unmarshal(b, s)
@@ -76,12 +130,23 @@ func (f *FSM) Apply(l *raft.Log) any {
 	}
 	f.mu.Lock()
 	d, err := apply(f.st, c)
-	f.index = l.Index
+	f.st.Index = l.Index
+	if f.last != nil && f.st.Index >= f.last.Index {
+		f.last = nil
+	}
 	f.mu.Unlock()
+	f.touch()
 	if f.onApply != nil {
 		f.onApply(l.Index, c, err)
 	}
 	return reply{d, err}
+}
+
+func (f *FSM) touch() {
+	select {
+	case f.dirty <- struct{}{}:
+	default:
+	}
 }
 
 type snap struct{ b []byte }
@@ -111,6 +176,7 @@ func (f *FSM) Restore(r io.ReadCloser) error {
 	f.mu.Lock()
 	f.st = s
 	f.mu.Unlock()
+	f.touch()
 	if f.onApply != nil {
 		f.onApply(0, Command{Op: "snapshot.restore"}, nil)
 	}

@@ -1,0 +1,5 @@
+FROM debian:trixie
+RUN apt-get update && apt-get install -y --no-install-recommends systemd systemd-sysv dbus iproute2 iputils-ping curl ca-certificates procps dnsutils tcpdump nftables python3 && rm -f /lib/systemd/system/multi-user.target.wants/getty*
+COPY entry.sh /entry.sh
+STOPSIGNAL SIGRTMIN+3
+ENTRYPOINT ["/entry.sh"]

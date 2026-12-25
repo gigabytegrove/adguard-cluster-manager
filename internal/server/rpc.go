@@ -217,7 +217,11 @@ func fan[T any](a *App, ctx context.Context, only []string, method string, in an
 			sem <- struct{}{}
 			defer func() { <-sem }()
 			r := Reply[T]{Node: id, Name: a.nodeName(id)}
-			c, cancel := context.WithTimeout(ctx, 12*time.Second)
+			wait := 12 * time.Second
+			if a.knownDown(id) { // a dead node must not slow every page down
+				wait = 1500 * time.Millisecond
+			}
+			c, cancel := context.WithTimeout(ctx, wait)
 			defer cancel()
 			if err := a.call(c, id, method, in, &r.Data); err != nil {
 				r.Error = err.Error()
@@ -260,6 +264,13 @@ func (a *App) peerState(id string) (PeerState, bool) {
 	defer a.peers.mu.RUnlock()
 	p, ok := a.peers.m[id]
 	return p, ok && p.Error == "" && time.Since(time.UnixMilli(p.At)) < staleAfter
+}
+
+// knownDown reports a node whose latest status request failed.
+func (a *App) knownDown(id string) bool {
+	a.peers.mu.RLock()
+	defer a.peers.mu.RUnlock()
+	return id != a.Cfg.NodeID && a.peers.m[id].Error != ""
 }
 
 func (a *App) peerHealthy(id string) bool { _, ok := a.peerState(id); return ok }

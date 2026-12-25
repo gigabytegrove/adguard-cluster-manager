@@ -637,6 +637,9 @@ func (a *App) createCluster(ctx context.Context, q SetupRequest, local map[strin
 	pol.LocalRecords = []resolver.Record{}
 	sections := map[string]json.RawMessage{resolverSection: agh.Canon(pol)}
 	for k, v := range local {
+		if n, err := normalizeSection(k, v); err == nil {
+			v = n
+		}
 		sections[k] = v
 	}
 	if q.UseResolver && a.Cfg.Resolver.Managed {
@@ -655,6 +658,7 @@ func (a *App) createCluster(ctx context.Context, q SetupRequest, local map[strin
 	c, _ := pki.ParseCert(crt)
 	ok, why := a.vip.Supported()
 	a.rec.reset()
+	os.Remove(a.stateCache())
 	if err = os.RemoveAll(a.Paths.Raft()); err != nil {
 		return err
 	}
@@ -693,6 +697,7 @@ func (a *App) joinCluster(ctx context.Context, q SetupRequest, t tokenBody) erro
 		return err
 	}
 	a.rec.reset()
+	os.Remove(a.stateCache())
 	_ = a.DB.Exec("DELETE FROM audit") // history from an earlier cluster does not belong here
 	if err = os.RemoveAll(a.Paths.Raft()); err != nil {
 		return err
@@ -725,6 +730,7 @@ func (a *App) leaveLocal() {
 		os.Remove(a.file(f))
 	}
 	_ = os.RemoveAll(a.Paths.Raft())
+	os.Remove(a.stateCache())
 	_ = a.DB.Exec("DELETE FROM sessions")
 	_ = a.vip.Apply(context.Background(), vip.Input{})
 	a.rec.reset()

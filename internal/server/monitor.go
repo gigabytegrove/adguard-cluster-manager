@@ -451,7 +451,7 @@ func (a *App) metricLoop(ctx context.Context) {
 		if l.Resolver.OK {
 			b := l.Resolver.Stats.Bogus
 			if bogus >= 0 && b > bogus {
-				a.event("security.dnssec", "security", "warning", fmt.Sprintf("%.0f answers failed DNSSEC validation on %s", b-bogus, a.Cfg.NodeName), "The answers were discarded. A misconfigured domain is the usual cause; tampering is also possible.", a.Cfg.NodeID)
+				a.event("security.dnssec", "security", "warning", "DNSSEC validation failed on "+a.Cfg.NodeName, fmt.Sprintf("Forged or damaged answers discarded: %.0f. ", b-bogus)+"A misconfigured domain is the usual cause; tampering is also possible.", a.Cfg.NodeID)
 			}
 			bogus = b
 		}
@@ -539,7 +539,9 @@ func (a *App) event(kind, class, sev, title, detail, subject string) {
 	a.emit(store.Event{TS: time.Now().UnixMilli(), Kind: kind, Class: class, Severity: sev, Title: title, Detail: detail, Subject: subject})
 }
 func (a *App) emit(e store.Event) {
-	e.ID, e.Node = secret.ID("ev"), a.Cfg.NodeID
+	if e.Node = a.Cfg.NodeID; e.ID == "" {
+		e.ID = secret.ID("ev")
+	}
 	if err := a.DB.AddEvent(e); err != nil {
 		a.Log.Warn("event could not be stored", "error", err)
 	}

@@ -559,6 +559,11 @@ To continue: %s recover-cluster --confirm %s`, brand.Slug, c.NodeID)
 	if err != nil {
 		return err
 	}
+	_ = os.Remove(filepath.Join(p.Data, "state.json"))
+	b, _ := json.Marshal(st)
+	if err = os.WriteFile(filepath.Join(p.Data, "state.json"), b, 0o600); err != nil {
+		return err
+	}
 	fmt.Printf("Recovered cluster %q at revision %d (generation %d). Start the service again.\n", st.Cluster.Name, st.Revision, st.Cluster.Generation)
 	return nil
 }

@@ -224,6 +224,7 @@ type UpdatePlan struct {
 }
 
 type State struct {
+	Index           uint64                        `json:"index"` // log entry that produced this state
 	Cluster         Cluster                       `json:"cluster"`
 	Nodes           map[string]*Node              `json:"nodes"`
 	Revoked         map[string]time.Time          `json:"revoked"` // certificate fingerprint
