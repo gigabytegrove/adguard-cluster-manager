@@ -1,0 +1,29 @@
+[Unit]
+Description=AdGuard Cluster Manager
+Documentation=https://github.com/gigabytegrove/adguard-cluster-manager
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+ExecStart=/usr/bin/adguard-cluster-manager run
+EnvironmentFile=-/etc/default/adguard-cluster-manager
+Restart=always
+RestartSec=3
+RuntimeDirectory=adguard-cluster-manager
+RuntimeDirectoryMode=0700
+StateDirectory=adguard-cluster-manager
+StateDirectoryMode=0750
+ConfigurationDirectory=adguard-cluster-manager
+ConfigurationDirectoryMode=0750
+LogsDirectory=adguard-cluster-manager
+LimitNOFILE=8192
+Environment=GOMEMLIMIT=256MiB
+# Administrative rights are required to install and control the DNS components, so
+# only restrictions that do not affect package installation are applied.
+ProtectKernelModules=yes
+LockPersonality=yes
+PrivateTmp=yes
+
+[Install]
+WantedBy=multi-user.target

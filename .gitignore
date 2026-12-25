@@ -1,0 +1,4 @@
+/build/
+/release/
+/web/node_modules/
+*.test

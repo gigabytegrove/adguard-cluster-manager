@@ -1,0 +1,44 @@
+name: adguard-cluster-manager
+arch: ${NFPM_ARCH}
+platform: linux
+version: ${VERSION}
+section: net
+priority: optional
+maintainer: Brad Trammell <gigabytegrove@users.noreply.github.com>
+vendor: Gigabyte Grove
+homepage: https://github.com/gigabytegrove/adguard-cluster-manager
+license: MIT
+description: |
+  High-availability orchestration for AdGuard Home.
+  Synchronizes official AdGuard Home nodes, manages a local recursive resolver
+  and moves DNS service addresses between healthy nodes.
+overrides:
+  deb:
+    depends: [systemd, ca-certificates, iproute2]
+  rpm:
+    depends: [systemd, ca-certificates, iproute]
+contents:
+  - src: ${BIN}/adguard-cluster-manager
+    expand: true
+    dst: /usr/bin/adguard-cluster-manager
+    file_info: {mode: 0755}
+  - src: /usr/bin/adguard-cluster-manager
+    dst: /usr/bin/agcm
+    type: symlink
+  - src: ${BIN}/agcm-dnscheck
+    expand: true
+    dst: /usr/libexec/adguard-cluster-manager/agcm-dnscheck
+    file_info: {mode: 0755}
+  - src: packaging/adguard-cluster-manager.service
+    dst: /usr/lib/systemd/system/adguard-cluster-manager.service
+    file_info: {mode: 0644}
+  - src: LICENSE
+    dst: /usr/share/doc/adguard-cluster-manager/copyright
+    file_info: {mode: 0644}
+  - src: THIRD_PARTY_NOTICES.md
+    dst: /usr/share/doc/adguard-cluster-manager/THIRD_PARTY_NOTICES.md
+    file_info: {mode: 0644}
+scripts:
+  postinstall: packaging/scripts/postinstall.sh
+  preremove: packaging/scripts/preremove.sh
+  postremove: packaging/scripts/postremove.sh
