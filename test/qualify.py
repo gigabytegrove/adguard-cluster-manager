@@ -347,7 +347,7 @@ def _():
 # ---------- security of the interface
 @test('Security', 'Roles, API tokens and sessions')
 def _():
-    a = Api(1); a('PUT', '/users/watcher', {'role': 'viewer', 'password': 'watching-only-1'}); a('PUT', '/users/oper', {'role': 'operator', 'password': 'operating-now-1'}); v, o = Client(2, 'watcher', 'watching-only-1'), Client(3, 'oper', 'operating-now-1')
+    a = Api(1); a('PUT', '/users/watcher', {'role': 'viewer', 'password': 'watching-only-1'}); a('PUT', '/users/oper', {'role': 'operator', 'password': 'operating-now-1'}); time.sleep(1); v, o = Client(2, 'watcher', 'watching-only-1'), Client(3, 'oper', 'operating-now-1')
     v('GET', '/overview'); expect(403, lambda: v.put('rules', [])); expect(403, lambda: v('GET', '/users')); expect(403, lambda: v('POST', f'/nodes/{nid(1)}/service', {'unit': 'adguard', 'action': 'restart'})); expect(403, lambda: o('GET', '/users')); expect(403, lambda: o('POST', f'/nodes/{nid(1)}/adguard-credentials')); expect(403, lambda: o('POST', '/enroll-tokens', {'minutes': 5, 'role': ''}))
     t = a('POST', '/api-tokens', {'name': 'ci', 'role': 'viewer', 'days': 1}); k = Api(2, token=t['token']); k('GET', '/nodes'); expect(403, lambda: k.put('rules', [])); a('DELETE', '/api-tokens/' + t['id']); expect(401, lambda: k('GET', '/nodes'))
     s = next(x for n in a('GET', '/sessions') for x in n['data'] if x['user'] == 'watcher'); a('DELETE', '/sessions/' + s['id']); expect(401, lambda: v('GET', '/overview')); a('PUT', '/users/oper', {'role': 'operator', 'password': '', 'disabled': True}); expect(401, lambda: o('GET', '/overview')); a('DELETE', '/users/oper'); a('DELETE', '/users/watcher')
@@ -496,7 +496,7 @@ def _():
     time.sleep(15); assert list(nodes(keep)) == [f'n{keep}'], 'old members came back by themselves'; assert all(short(IP[i], 'nas.lan') == '192.168.0.10' for i in rest); old = Api(rest[0]); assert old('GET', '/cluster')['cluster']['id'] == a('GET', '/cluster')['cluster']['id']; return o.strip()
 
 def main():
-    flt = sys.argv[1] if len(sys.argv) > 1 else ''
+    flt = next((x for x in sys.argv[1:] if x != '-v'), ''); os.environ['PATH'] += ':' + os.path.expanduser('~/go/bin')
     for area, name, f in tests:
         if flt and not re.search(flt, area + ' ' + name): continue
         t = time.time()

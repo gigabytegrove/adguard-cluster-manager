@@ -6,10 +6,10 @@ import (
 )
 
 func TestRedaction(t *testing.T) {
-	in := `{"user":"admin","password":"p1","nested":[{"apiKey":"k1","token":"t1","ok":"yes"}],"url":"https://u:p2@h/x?token=t2&a=1","tokenEnabled":true}`
+	in := `{"user":"admin","password":"p1","nested":[{"apiKey":"k1","token":"t1","ok":"yes"}],"url":"https://u:p2@h/x?token=t2&a=1","tokenEnabled":true,"passwordHash":"$argon2id$v=19$m=1,t=2,p=1$AAAA$BBBB","note":"was $2a$10$CCCC"}`
 	out := string(RedactJSON([]byte(in)))
-	for _, s := range []string{"p1", "k1", "t1", "p2", "t2"} {
-		if strings.Contains(out, `"`+s) || strings.Contains(out, s+"@") || strings.Contains(out, "="+s) {
+	for _, s := range []string{"p1", "k1", "t1", "p2", "t2", "$argon2id", "$2a$"} {
+		if strings.Contains(out, "$2a") || strings.Contains(out, `"`+s) || strings.Contains(out, s+"@") || strings.Contains(out, "="+s) {
 			t.Errorf("%s leaked: %s", s, out)
 		}
 	}

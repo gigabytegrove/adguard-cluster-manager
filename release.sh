@@ -23,7 +23,7 @@ for a in amd64 arm64 armv7 armv6 armv5; do
 done
 V4=$(echo "$VERSION" | sed 's/-.*//').0
 for a in amd64 arm64; do
-  [ -n "${WINDOWS_SIGN:-}" ] && $WINDOWS_SIGN build/windows-$a/$N.exe
+  [ -z "${WINDOWS_SIGN:-}" ] || $WINDOWS_SIGN build/windows-$a/$N.exe
   (cd build/windows-$a && cp ../../LICENSE LICENSE.txt && python3 -I -c "
 import sys,zipfile,time
 t=time.gmtime(int(sys.argv[2]))[:6]
@@ -32,11 +32,11 @@ for f in ('$N.exe','LICENSE.txt'):
   i=zipfile.ZipInfo(f,t); i.compress_type=zipfile.ZIP_DEFLATED; z.writestr(i,open(f,'rb').read())
 " "../../$OUT/${N}_${VERSION}_windows_$a.zip" "$SOURCE_DATE_EPOCH")
   makensis -V2 -NOCD -DVERSION="$VERSION" -DVERSION4="$V4" -DARCH=$a -DBIN="$PWD/build/windows-$a" -DOUT="$PWD/$OUT/${N}_${VERSION}_windows_${a}_setup.exe" - < <(sed "s#\"\\.\\.\\\\#\"$PWD/#g; s#\"icon.ico\"#\"$PWD/packaging/icon.ico\"#; s#File \"setup-code.cmd\"#File \"$PWD/packaging/setup-code.cmd\"#" packaging/windows.nsi)
-  [ -n "${WINDOWS_SIGN:-}" ] && $WINDOWS_SIGN "$OUT/${N}_${VERSION}_windows_${a}_setup.exe"
+  [ -z "${WINDOWS_SIGN:-}" ] || $WINDOWS_SIGN "$OUT/${N}_${VERSION}_windows_${a}_setup.exe"
 done
 cp build/sbom.cdx.json "$OUT/$N-$VERSION.cdx.json"; cp install.sh THIRD_PARTY_NOTICES.md "$OUT/"
 git archive --format=tar.gz --prefix=$N-$VERSION/ -o "$OUT/$N-$VERSION-source.tar.gz" HEAD
-[ -f docs/releases/v$VERSION.md ] && cp docs/releases/v$VERSION.md "$OUT/RELEASE_NOTES.md"
+[ ! -f docs/releases/v$VERSION.md ] || cp docs/releases/v$VERSION.md "$OUT/RELEASE_NOTES.md"
 (cd "$OUT" && sha256sum $(ls | grep -v SHA256SUMS) > SHA256SUMS)
-[ -n "${SIGNING_KEY:-}" ] && openssl pkeyutl -sign -rawin -inkey "$SIGNING_KEY" -in "$OUT/SHA256SUMS" | base64 -w0 > "$OUT/SHA256SUMS.sig"
+[ -z "${SIGNING_KEY:-}" ] || openssl pkeyutl -sign -rawin -inkey "$SIGNING_KEY" -in "$OUT/SHA256SUMS" | base64 -w0 > "$OUT/SHA256SUMS.sig"
 ls -la "$OUT"

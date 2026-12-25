@@ -21,5 +21,5 @@ for t in "${TARGETS[@]}"; do
   mkdir -p "$out"
   echo "building $os $arch"
   GOOS=$os GOARCH=$goarch GOARM=$goarm go build -trimpath -buildvcs=false -ldflags "$LD" -o "$out/adguard-cluster-manager$ext" ./cmd/adguard-cluster-manager
-  [ "$os" = linux ] && GOOS=$os GOARCH=$goarch GOARM=$goarm go build -trimpath -buildvcs=false -ldflags "$LD" -o "$out/agcm-dnscheck" ./cmd/agcm-dnscheck
+  [ "$os" != linux ] || GOOS=$os GOARCH=$goarch GOARM=$goarm go build -trimpath -buildvcs=false -ldflags "$LD" -o "$out/agcm-dnscheck" ./cmd/agcm-dnscheck
 done

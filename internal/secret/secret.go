@@ -148,17 +148,19 @@ func WriteFile(path string, data []byte, mode os.FileMode) error {
 	return os.Rename(f.Name(), path)
 }
 
-var secretKeys = regexp.MustCompile(`(?i)(pass(word|phrase|wd)?$|secret|token|private_?key|api_?key|authorization|cookie|sealed|certificate_chain|clusterkey|mfa|totp)`)
+var secretKeys = regexp.MustCompile(`(?i)(pass(word|phrase|wd)?(_?hash)?$|secret|token|private_?key|api_?key|authorization|cookie|sealed|certificate_chain|clusterkey|mfa|totp)`)
 var urlUser = regexp.MustCompile(`([a-zA-Z][a-zA-Z0-9+.-]*://)[^/@\s"']+@`)
 var kvSecret = regexp.MustCompile(`(?i)\b(password|passwd|secret|token|api[_-]?key|authorization)(["']?\s*[:=]\s*["']?)([^\s"',;}]+)`)
 var pem = regexp.MustCompile(`(?s)-----BEGIN [A-Z ]*PRIVATE KEY-----.*?-----END [A-Z ]*PRIVATE KEY-----`)
 var querySecret = regexp.MustCompile(`(?i)([?&](?:key|token|secret|password|auth|apikey|api_key|sig)=)[^&\s"']+`)
 
+var pwHash = regexp.MustCompile(`\$(argon2[a-z]*|2[aby])\$[A-Za-z0-9+/=$,.]+`)
+
 const Mask = "[redacted]"
 
 // RedactText removes credentials from free text such as logs.
 func RedactText(s string) string {
-	s = pem.ReplaceAllString(s, Mask)
+	s = pwHash.ReplaceAllString(pem.ReplaceAllString(s, Mask), Mask)
 	s = urlUser.ReplaceAllString(s, "${1}"+Mask+"@")
 	s = querySecret.ReplaceAllString(s, "${1}"+Mask)
 	return kvSecret.ReplaceAllString(s, "${1}${2}"+Mask)
@@ -198,7 +200,7 @@ func redact(v any) any {
 		}
 		return t
 	case string:
-		return querySecret.ReplaceAllString(urlUser.ReplaceAllString(pem.ReplaceAllString(t, Mask), "${1}"+Mask+"@"), "${1}"+Mask)
+		return querySecret.ReplaceAllString(urlUser.ReplaceAllString(pwHash.ReplaceAllString(pem.ReplaceAllString(t, Mask), Mask), "${1}"+Mask+"@"), "${1}"+Mask)
 	}
 	return v
 }

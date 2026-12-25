@@ -41,7 +41,7 @@ var Presets = []Preset{
 	{"hagezi-tif", "HaGeZi Threat Intelligence Feeds", reg(44), "malware", "low", "Malware, scam, phishing and command-and-control domains. Large: needs roughly 150 MB of extra memory.", gpl, hz},
 	{"urlhaus", "Malicious URL Blocklist (URLhaus)", reg(11), "malware", "low", "Domains that recently delivered malware.", "CC0-1.0", "https://gitlab.com/malware-filter/urlhaus-filter"},
 	{"phishing-army", "Phishing Army", reg(18), "phishing", "low", "Phishing domains collected from several reporting projects.", "CC-BY-NC-4.0", "https://phishing.army"},
-	{"phish-tank", "PhishTank and OpenPhish", reg(30), "phishing", "low", "Active phishing sites.", "CC0-1.0", "https://gitlab.com/malware-filter/phishing-filter"},
+	{"phish-tank", "PhishTank and OpenPhish", reg(30), "phishing", "low", "Active phishing sites.", "CC-BY-SA-4.0", "https://gitlab.com/malware-filter/phishing-filter"},
 	{"scam", "Scam Blocklist by DurableNapkin", reg(10), "phishing", "low", "Fraudulent shops and scams.", "MIT", "https://github.com/durablenapkin/scamblocklist"},
 	{"hagezi-badware", "HaGeZi Badware Hoster", reg(55), "malware", "medium", "Free hosting services often abused by attackers. Also blocks their legitimate users.", gpl, hz},
 	{"hagezi-dyndns", "HaGeZi Dynamic DNS", reg(54), "abuse", "medium", "Dynamic DNS services used by malware, and by many home servers.", gpl, hz},
@@ -52,7 +52,7 @@ var Presets = []Preset{
 	{"hagezi-windows", "HaGeZi Windows and Office tracker", reg(63), "iot", "medium", "Microsoft telemetry.", gpl, hz},
 	{"hagezi-xiaomi", "HaGeZi Xiaomi tracker", reg(60), "iot", "low", "Xiaomi device telemetry.", gpl, hz},
 	{"hagezi-lg", "HaGeZi LG webOS tracker", reg(72), "iot", "medium", "LG TV telemetry and ads.", gpl, hz},
-	{"smart-tv", "Smart-TV Blocklist", reg(7), "iot", "medium", "Telemetry from several TV brands. Some streaming features may stop.", "MIT", "https://github.com/hkamran80/blocklists"},
+	{"smart-tv", "Smart-TV Blocklist", reg(7), "iot", "medium", "Telemetry from several TV brands. Some streaming features may stop.", "MIT", "https://github.com/Perflyst/PiHoleBlocklist"},
 	{"pushnotify", "Anti Push Notifications", reg(39), "ads", "medium", "Website push-notification providers.", "Dandelicence 1.4", "https://github.com/DandelionSprout/adfilt"},
 }
 
