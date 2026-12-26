@@ -10,15 +10,13 @@ Manage independent AdGuard Home servers as one high-availability DNS service, wi
 <!-- GIGABYTE GROVE REPOSITORY BADGES START -->
 <p align="center">
   <a href="https://github.com/gigabytegrove/adguard-cluster-manager"><img alt="GitHub repository" src="https://img.shields.io/badge/GitHub-Repository-181717?logo=github&logoColor=white"></a>
-  <a href="https://github.com/gigabytegrove/adguard-cluster-manager/stargazers"><img alt="GitHub stars" src="https://img.shields.io/github/stars/gigabytegrove/adguard-cluster-manager?style=flat&logo=github&label=Stars"></a>
-  <a href="https://github.com/gigabytegrove/adguard-cluster-manager/forks"><img alt="GitHub forks" src="https://img.shields.io/github/forks/gigabytegrove/adguard-cluster-manager?style=flat&logo=github&label=Forks"></a>
-  <a href="https://github.com/gigabytegrove/adguard-cluster-manager/issues"><img alt="Open issues" src="https://img.shields.io/github/issues/gigabytegrove/adguard-cluster-manager?style=flat&logo=github&label=Issues"></a>
-  <a href="https://github.com/gigabytegrove/adguard-cluster-manager/releases"><img alt="Latest release" src="https://img.shields.io/github/v/release/gigabytegrove/adguard-cluster-manager?style=flat&label=Release"></a>
-  <a href="https://github.com/gigabytegrove/adguard-cluster-manager/blob/main/LICENSE"><img alt="License" src="https://img.shields.io/github/license/gigabytegrove/adguard-cluster-manager?style=flat&label=License"></a>
+  <a href="https://github.com/gigabytegrove/adguard-cluster-manager/stargazers"><img alt="GitHub stars" src="https://img.shields.io/github/stars/gigabytegrove/adguard-cluster-manager?style=flat&label=Stars&logo=github"></a>
+  <a href="https://github.com/gigabytegrove/adguard-cluster-manager/issues"><img alt="Issues" src="https://img.shields.io/badge/Issues-View-555555?logo=github"></a>
+  <a href="https://github.com/gigabytegrove/adguard-cluster-manager/releases"><img alt="Releases" src="https://img.shields.io/badge/Releases-View-555555?logo=github"></a>
   <a href="https://paypal.me/gigabytegrove"><img alt="Donate via PayPal" src="https://img.shields.io/badge/Donate-PayPal-0070BA?logo=paypal&logoColor=white"></a>
 </p>
 <p align="center">
-  <a href="https://github.com/gigabytegrove/adguard-cluster-manager">Repository</a> · <a href="https://github.com/gigabytegrove/adguard-cluster-manager/stargazers">Stars</a> · <a href="https://github.com/gigabytegrove/adguard-cluster-manager/forks">Forks</a> · <a href="https://github.com/gigabytegrove/adguard-cluster-manager/issues">Issues</a> · <a href="https://github.com/gigabytegrove/adguard-cluster-manager/releases">Releases</a> · <a href="https://paypal.me/gigabytegrove">Donate via PayPal</a>
+  <a href="https://github.com/gigabytegrove/adguard-cluster-manager">Repository</a> · <a href="https://github.com/gigabytegrove/adguard-cluster-manager/stargazers">Stars</a> · <a href="https://github.com/gigabytegrove/adguard-cluster-manager/issues">Issues</a> · <a href="https://github.com/gigabytegrove/adguard-cluster-manager/releases">Releases</a> · <a href="https://paypal.me/gigabytegrove">Donate via PayPal</a>
 </p>
 <!-- GIGABYTE GROVE REPOSITORY BADGES END -->
 
