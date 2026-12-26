@@ -346,6 +346,7 @@ func (a *App) leaderLoop(ctx context.Context, c *consensus.Cluster) {
 		if n%5 == 0 {
 			a.leaderVIPCheck()
 			a.includeVIPMembers(ctx)
+			a.balanceVIPPlacement(ctx)
 		}
 		a.resumePlan()
 		if n%30 == 0 {

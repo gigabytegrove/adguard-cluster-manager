@@ -54,6 +54,7 @@ Requests that collect data from all nodes return `items` and `missing`, or one e
 | `DELETE /nodes/{id}` | admin | Remove and revoke |
 | `GET /nodes/{id}/logs/{unit}` | operator | `manager`, `adguard`, `resolver`, `failover`; `lines` |
 | `GET /nodes/{id}/metrics` | viewer | `hours` |
+| `GET /nodes/{id}/resolver-history` | viewer | `hours` (1–168); local path samples and hourly uncached upstream query summaries |
 | `POST /nodes/{id}/service` | operator | `unit`, `action` (`start`, `stop`, `restart`) |
 | `POST /nodes/{id}/sync` | operator | Check this node now |
 | `POST /nodes/{id}/flush` | operator | Clear caches, or one `name` |

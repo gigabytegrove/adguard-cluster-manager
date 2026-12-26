@@ -2,6 +2,10 @@
 
 ## 1.0.1
 
+- Distribute preferred VIP ownership across healthy automatic members, with delayed VRRP return and manual-placement override; unchanged consensus and quorum architecture.
+
+- Measure configured local resolution paths every five minutes and retain seven days of samples, compare times for the same upstream policy, and show hourly uncached upstream request timings. Expose parallel upstream response racing explicitly.
+
 - Full live AdGuard DNS registry with a bundled fallback, category and risk filters, record counts, source details and list sizes.
 - Explicit cluster-wide confirmation for high-risk or unclassified catalog subscriptions, external blocklists and re-enabling existing blocklists.
 - Custom list validation reports known broad rules and rejects truncated files.

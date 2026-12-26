@@ -761,6 +761,12 @@ func (a *App) apiRoutes(public func(string, handler), need func(string, string, 
 		err := a.call(r.Context(), r.PathValue("id"), "logs", M{"unit": r.PathValue("unit"), "lines": qInt(r, "lines")}, &s)
 		return M{"text": s}, err
 	})
+	need(V, "GET /nodes/{id}/resolver-history", func(_ http.ResponseWriter, r *http.Request) (any, error) {
+		var out resolverHistoryReply
+		hours := min(int64(168), max(int64(1), qInt(r, "hours")))
+		err := a.call(r.Context(), r.PathValue("id"), "resolver.history", M{"hours": hours}, &out)
+		return out, err
+	})
 	need(V, "GET /nodes/{id}/metrics", func(_ http.ResponseWriter, r *http.Request) (any, error) {
 		out := []json.RawMessage{}
 		if err := a.knownNode(r.PathValue("id")); err != nil {
@@ -1441,6 +1447,8 @@ func (a *App) moveVIP(ctx context.Context, w who, id, to string) (any, error) {
 	if err := vip.Prefer(&v, to); err != nil {
 		return nil, err
 	}
+	// A deliberate operator move is a manual placement preference.
+	v.ManualPlacement = true
 	if _, err := a.propose(ctx, "vip.put", w, v); err != nil {
 		return nil, err
 	}

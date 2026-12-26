@@ -72,6 +72,50 @@ function Benchmark({ nodes }: { nodes: Any[] }) {
   </Section>
 }
 
+function ResolverHistory({ nodes }: { nodes: Any[] }) {
+  const [selected, setSelected] = useState('')
+  const [hours, setHours] = useState('24')
+  const node = selected || nodes[0]?.id || ''
+  const q = useApi<Any>(node ? '/nodes/' + encodeURIComponent(node) + '/resolver-history?hours=' + hours : null, [], 60000)
+  const median = (values: number[]) => {
+    const a = [...values].sort((x,y) => x-y), n = a.length
+    return n === 0 ? null : n%2 ? a[Math.floor(n/2)] : (a[n/2-1]+a[n/2])/2
+  }
+  return <Section title="Resolver performance history" about="Every five minutes, each node measures three public names through its configured DNS paths. Results survive restarts for up to seven days.">
+    <div class="grid sm:grid-cols-2 gap-4 mb-4"><Select label="DNS node" value={node} onChange={setSelected} options={nodes.map(n => [n.id,n.name] as [string,string])} /><Select label="Time range" value={hours} onChange={setHours} options={ [['24','Last 24 hours'],['168','Last 7 days']] } /></div>
+    <p class="hint mb-3">Synthetic samples can hit caches and may be affected by filtering. They do not measure a public provider independently. Changing upstream policy starts a different comparison series.</p>
+    {!node ? <Empty>No nodes are available.</Empty> : <Data q={q}>{d => {
+      const samples: Any[] = d.samples ?? []
+      const paths = [...new Set<string>(samples.map(s => s.path))]
+      const history = [...samples].reverse()
+      const observed: Any[] = d.upstreams ?? []
+      const upstreams = [...new Set<string>(observed.map(s => s.upstream))]
+      return <>
+        {!samples.length ? <Empty>No samples yet. The first checks run when the service starts.</Empty> : <div class="overflow-x-auto"><table class="tbl"><thead><tr><th>Configured path</th><th class="num">Latest successful median</th><th class="num">Earlier median (same policy)</th><th class="num">Change</th><th class="num">Failed queries</th></tr></thead><tbody>{paths.map(path => {
+          const rows = history.filter(s => s.path === path)
+          const current = rows[0]
+          const good = rows.filter(s => s.policy === current.policy && s.answers > 0)
+          const latest = good[0], earlier = median(good.slice(1).map(s => s.medianUs))
+          const delta = latest && earlier !== null && earlier > 0 ? 100*(latest.medianUs-earlier)/earlier : null
+          return <tr key={path}><td>{path === 'adguard' ? 'AdGuard Home' : 'Managed Unbound'}<div class="hint">{new Date(current.ts).toLocaleString()}</div></td><td class="num">{latest ? ms(latest.medianUs) : 'No answer'}</td><td class="num">{earlier === null ? 'Not enough data' : ms(earlier)}</td><td class="num">{delta === null ? '—' : <State t={delta > 25 ? 'warn' : 'off'}>{delta > 0 ? '+' : ''}{delta.toFixed(0)}%</State>}</td><td class="num">{rows.reduce((n,s) => n+s.failures,0)}/{rows.length*3}</td></tr>
+        })}</tbody></table>
+        <details class="mt-3"><summary>Recent sample history</summary><table class="tbl"><thead><tr><th>Time</th><th>Path</th><th>Policy</th><th class="num">Median</th><th class="num">Slowest</th><th class="num">Answers</th></tr></thead><tbody>{history.slice(0,96).map(s => <tr key={s.ts+':'+s.path}><td>{new Date(s.ts).toLocaleString()}</td><td>{s.path}</td><td class="mono">{s.policy}</td><td class="num">{s.answers ? ms(s.medianUs) : '—'}</td><td class="num">{s.answers ? ms(s.maxUs) : '—'}</td><td class="num">{s.answers}/3</td></tr>)}</tbody></table></details></div>}
+        <h3 class="font-semibold mt-5 mb-2">Actual upstream response history</h3>
+        <p class="hint mb-2">Hourly uncached client-query timings from retained AdGuard logs. These include processing overhead. With Unbound, the recorded upstream is the local Unbound service, not its individual public forwarders. An NXDOMAIN is a valid DNS answer.</p>
+        {!d.queryCollection && <Notice t="warn" title="Query collection is disabled">Only already retained query records are available here.</Notice>}
+        {upstreams.length > 0 && <div class="overflow-x-auto mb-4"><table class="tbl"><thead><tr><th>Upstream</th><th class="num">Most recent hour average</th><th class="num">Earlier weighted average</th><th class="num">Change</th><th class="num">Queries this hour</th></tr></thead><tbody>{upstreams.map(upstream => {
+          const rows = observed.filter(s => s.upstream === upstream)
+          const latest = rows[0], previous = rows.slice(1), count = previous.reduce((n,s) => n+s.count,0)
+          const baseline = count ? previous.reduce((n,s) => n+s.averageUs*s.count,0)/count : null
+          const delta = baseline !== null && baseline > 0 ? 100*(latest.averageUs-baseline)/baseline : null
+          return <tr key={upstream}><td class="mono">{upstream}</td><td class="num">{ms(latest.averageUs)}</td><td class="num">{baseline === null ? 'Not enough data' : ms(baseline)}</td><td class="num">{delta === null ? '—' : <State t={delta > 25 ? 'warn' : 'off'}>{delta > 0 ? '+' : ''}{delta.toFixed(0)}%</State>}</td><td class="num">{num(latest.count)}</td></tr>
+        })}</tbody></table></div>}
+        {(d.upstreams ?? []).length ? <div class="overflow-x-auto"><table class="tbl"><thead><tr><th>Hour</th><th>Upstream</th><th class="num">Queries</th><th class="num">Average</th><th class="num">Slowest</th><th class="num">Other response codes</th></tr></thead><tbody>{d.upstreams.slice(0,168).map((s: Any) => <tr key={s.ts+':'+s.upstream}><td>{new Date(s.ts).toLocaleString()}</td><td class="mono">{s.upstream}</td><td class="num">{num(s.count)}</td><td class="num">{ms(s.averageUs)}</td><td class="num">{ms(s.maxUs)}</td><td class="num">{num(s.errors)}</td></tr>)}</tbody></table></div> : <Empty>No retained uncached upstream requests in this range.</Empty>}
+      </>
+    }}</Data>}
+  </Section>
+}
+
 export function Resolvers() {
   const nodes = useApi<Any[]>('/nodes', ['status'], 15000)
   const act = useAction()
@@ -82,7 +126,7 @@ export function Resolvers() {
     <Section title="State" flush actions={can('operator') && <input class="input !w-60" aria-label="Domain to clear from caches" placeholder="Domain to clear, or empty for all" value={name} onInput={e => setName(e.currentTarget.value)} />}><Data q={nodes}>{l => <table class="tbl"><thead><tr><th>Node</th><th>Resolver</th><th class="num">Lookups</th><th class="num">From cache</th><th class="num">Average recursion</th><th class="num">Failed validation</th><th>Running</th><th></th></tr></thead><tbody>{l.map(n => { const r = n.live?.resolver, s = r?.stats; return <tr key={n.id}><td class="font-semibold">{n.name}</td>
       {!n.online || !r ? <td colSpan={6}><State t="bad">Offline, no current data</State></td> : !r.managed ? <td colSpan={6} class="text-dim">Not managed. This node uses other upstream servers.</td> : <><td><State t={r.ok ? 'ok' : 'bad'}>{r.ok ? 'Unbound ' + s.version : r.error}</State><div class="hint mono">{r.addr}</div></td><td class="num">{num(s.queries)}</td><td class="num">{pct(s.cacheHits, s.queries)}</td><td class="num">{s.recursionSeconds ? ms(s.recursionSeconds * 1e6) : 'none yet'}</td><td class="num">{num(s.bogus)}</td><td>{span(s.uptime)}</td></>}
       <td class="num">{can('operator') && <Button small disabled={!n.online || !r?.managed || act.busy} onClick={() => void flush(n)}>Clear cache</Button>}</td></tr> })}</tbody></table>}</Data></Section>
-    <Policy nodes={nodes.data ?? []} /><Upstreams nodes={nodes.data ?? []} /><Benchmark nodes={nodes.data ?? []} />
+    <Policy nodes={nodes.data ?? []} /><Upstreams nodes={nodes.data ?? []} /><Benchmark nodes={nodes.data ?? []} /><ResolverHistory nodes={nodes.data ?? []} />
   </Page>
 }
 
@@ -104,7 +148,7 @@ function Upstreams({ nodes }: { nodes: Any[] }) {
     {v.use_private_ptr_resolvers && !v.local_ptr_upstreams.some((x: string) => x.trim()) && <Notice t="warn" title="Private reverse DNS needs an explicit local server">This legacy setting is treated as disabled until you configure a private DNS server. It must not inherit a node's operating-system resolver.</Notice>}
     <div class="grid md:grid-cols-2 gap-4"><Area label="Upstream servers" rows={4} hint={<>One per line. <span class="mono">[/home.arpa/]192.168.0.1</span> sends one domain elsewhere.</>} value={v.upstream_dns.join('\n')} onChange={x => S({ upstream_dns: x.split('\n') })} /><Area label="Fallback servers" rows={4} hint="Used only when every upstream fails. Empty by default, so lookups never go to a public service unasked." value={v.fallback_dns.join('\n')} onChange={x => S({ fallback_dns: x.split('\n') })} />
       <Area label="Bootstrap servers" rows={2} hint="Find the addresses of encrypted upstream servers. If this list is empty, AdGuard Home uses public ones, so it must have an entry." value={v.bootstrap_dns.join('\n')} onChange={x => S({ bootstrap_dns: x.split('\n') })} /><Area label="Servers for private addresses" rows={2} hint="Enter a DNS server authoritative for your private reverse zones. Never use the cluster’s own floating address or a public resolver here." value={v.local_ptr_upstreams.join('\n')} onChange={x => S({ local_ptr_upstreams: x.split('\n'), ...(x.trim() ? {} : { use_private_ptr_resolvers: false }) })} />
-      <Select label="With several upstream servers" value={v.upstream_mode} onChange={upstream_mode => S({ upstream_mode })} options={[['load_balance', 'Adaptive: favor reliable, fast servers'], ['parallel', 'Parallel: first response wins'], ['fastest_addr', 'Fastest returned IP (extra connection tests)']]} /><NumberInput label="Wait for an answer (seconds)" min={1} value={v.upstream_timeout} onChange={upstream_timeout => S({ upstream_timeout })} />
+      <div class="md:col-span-2"><p class="hint mb-2">Parallel mode races multiple configured AdGuard upstreams for the first usable answer. It increases upstream traffic and does not combine DNS records. Use providers with compatible filtering policies.</p><Button disabled={!op || v.upstream_mode === 'parallel'} onClick={() => S({ upstream_mode: 'parallel' })}>Prefer fastest response (parallel)</Button></div><Select label="With several upstream servers" value={v.upstream_mode} onChange={upstream_mode => S({ upstream_mode })} options={[['load_balance', 'Adaptive: favor reliable, fast servers'], ['parallel', 'Parallel: first response wins'], ['fastest_addr', 'Fastest returned IP (extra connection tests)']]} /><NumberInput label="Wait for an answer (seconds)" min={1} value={v.upstream_timeout} onChange={upstream_timeout => S({ upstream_timeout })} />
       <Check label="Look up names of private addresses" hint="Requires explicit private DNS servers; defaults to off when none are configured." disabled={!op || (!v.use_private_ptr_resolvers && !v.local_ptr_upstreams.some((x: string) => x.trim()))} checked={v.use_private_ptr_resolvers} onChange={use_private_ptr_resolvers => S({ use_private_ptr_resolvers })} /><Check label="Show device names for clients" checked={v.resolve_clients} onChange={resolve_clients => S({ resolve_clients })} /></div><SaveBar s={s} /></Section> }}</Data>
 }
 

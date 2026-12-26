@@ -5,6 +5,7 @@ import (
 	"net/netip"
 	"slices"
 	"sort"
+	"time"
 
 	"github.com/gigabytegrove/adguard-cluster-manager/internal/agh"
 	"github.com/gigabytegrove/adguard-cluster-manager/internal/consensus"
@@ -136,5 +137,87 @@ func (a *App) includeVIPMembers(ctx context.Context) {
 			}
 			break // reevaluate the committed group on the next leader cycle
 		}
+	}
+}
+
+// planVIPPlacement spreads preferred owners within each network. Count pinned
+// and temporarily unavailable groups first. Retain the current preferred
+// member in a tie, minimizing unnecessary ownership changes.
+func planVIPPlacement(groups []model.VIP, ready func(model.VIP) bool) (model.VIP, string) {
+	groups = slices.Clone(groups)
+	sort.Slice(groups, func(i, j int) bool {
+		a, ea := netip.ParsePrefix(groups[i].Address)
+		b, eb := netip.ParsePrefix(groups[j].Address)
+		if ea == nil && eb == nil && a.Addr() != b.Addr() {
+			return a.Addr().Less(b.Addr())
+		}
+		return groups[i].ID < groups[j].ID
+	})
+	type key struct{ subnet, node string }
+	counts := map[key]int{}
+	eligible := map[string]bool{}
+	subnet := func(v model.VIP) string {
+		p, err := netip.ParsePrefix(v.Address)
+		if err != nil { return "" }
+		return p.Masked().String()
+	}
+	for _, v := range groups {
+		if !v.Enabled || len(v.Members) == 0 || subnet(v) == "" { continue }
+		if v.AutoMembers && !v.ManualPlacement && len(v.Members) > 1 && ready(v) {
+			eligible[v.ID] = true
+		} else {
+			counts[key{subnet(v), v.Members[0].Node}]++
+		}
+	}
+	for _, v := range groups {
+		if !eligible[v.ID] { continue }
+		net := subnet(v)
+		best := v.Members[0].Node
+		for _, m := range v.Members[1:] {
+			if counts[key{net, m.Node}] < counts[key{net, best}] { best = m.Node }
+		}
+		counts[key{net, best}]++
+		if best != v.Members[0].Node || !v.Preempt || v.PreemptDelay < 30 {
+			return v, best
+		}
+	}
+	return model.VIP{}, ""
+}
+
+// Balancing requires consensus; already configured VRRP failover never does.
+// Wait for every eligible member to finish admission and actually run VRRP.
+// Never rebalance an unassigned or conflicting address during an outage.
+func (a *App) balanceVIPPlacement(ctx context.Context) {
+	var groups []model.VIP
+	allUpdated := true
+	maintenance := map[string]bool{}
+	a.read(func(s *model.State) {
+		for _, n := range s.Nodes {
+			if !agh.AtLeast(n.Version, "1.0.1") { allUpdated = false }
+			maintenance[n.ID] = n.Maintenance
+		}
+		for _, v := range s.VIPs {
+			x := *v
+			x.Members = slices.Clone(v.Members)
+			groups = append(groups, x)
+		}
+	})
+	if !allUpdated { return }
+	now := time.Now().UnixMilli()
+	v, preferred := planVIPPlacement(groups, func(v model.VIP) bool {
+		owners := 0
+		for _, m := range v.Members {
+			if maintenance[m.Node] || m.ActivateAfter > now { return false }
+			p, ok := a.peerState(m.Node)
+			if !ok || p.Live == nil || !p.Live.AGH.DNSOK || !p.Live.VIP.Supported || !p.Live.VIP.Running || p.Live.VIP.Error != "" || slices.Contains(p.Live.VIP.Duplicate, v.ID) {
+				return false
+			}
+			if slices.Contains(p.Live.VIP.Owned, v.ID) { owners++ }
+		}
+		return owners == 1
+	})
+	if preferred == "" { return }
+	if _, err := a.propose(ctx, "vip.balance", system, consensus.AutoVIPBalance{Expected: v, Preferred: preferred}); err != nil {
+		a.Log.Warn("automatic virtual address placement will be retried", "vip", v.ID, "error", err)
 	}
 }

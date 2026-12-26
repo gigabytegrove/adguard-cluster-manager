@@ -577,3 +577,32 @@ func (d *DB) CountQueries(ctx context.Context, from, to int64) (total, blocked i
 	err = d.r.QueryRowContext(ctx, "SELECT count(*),coalesce(sum(decision='blocked'),0) FROM queries WHERE ts>=? AND ts<?", from, to).Scan(&total, &blocked)
 	return
 }
+
+ // UpstreamHour summarizes actual uncached AdGuard requests, not the
+ // resolver's internal recursive or forwarding timing.
+type UpstreamHour struct {
+	TS int64 `json:"ts"`
+	Upstream string `json:"upstream"`
+	Count int64 `json:"count"`
+	Errors int64 `json:"errors"`
+	AverageUS float64 `json:"averageUs"`
+	MaxUS int64 `json:"maxUs"`
+}
+
+func (d *DB) UpstreamHours(ctx context.Context, from int64) ([]UpstreamHour, error) {
+	out := []UpstreamHour{}
+	err := d.Rows(ctx, `SELECT (ts/3600000)*3600000, upstream, COUNT(*),
+		SUM(CASE WHEN rcode IN ('NOERROR','NXDOMAIN') THEN 0 ELSE 1 END),
+		AVG(us), MAX(us)
+		FROM queries WHERE ts>=? AND cached=0 AND upstream IS NOT NULL AND upstream<>'' AND us>=0
+		GROUP BY (ts/3600000), upstream ORDER BY 1 DESC, 2 LIMIT 4096`,
+		[]any{from}, func(r *sql.Rows) error {
+			var h UpstreamHour
+			if err := r.Scan(&h.TS, &h.Upstream, &h.Count, &h.Errors, &h.AverageUS, &h.MaxUS); err != nil {
+				return err
+			}
+			out = append(out, h)
+			return nil
+		})
+	return out, err
+}

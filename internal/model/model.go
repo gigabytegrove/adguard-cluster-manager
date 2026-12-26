@@ -148,6 +148,7 @@ type VIP struct {
 	Fall         int         `json:"fall"`
 	Enabled      bool        `json:"enabled"`
 	AutoMembers  bool        `json:"autoMembers,omitempty"`
+	ManualPlacement bool     `json:"manualPlacement,omitempty"` // keep an explicitly selected preferred node
 }
 
 type Channel struct {

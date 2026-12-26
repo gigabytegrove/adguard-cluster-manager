@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"reflect"
 	"slices"
 	"sort"
 	"sync"
@@ -520,6 +521,30 @@ func apply(s *model.State, c Command) (any, error) {
 		p.Member.Priority = max(110, 200-10*len(v.Members))
 		p.Member.ActivateAfter = c.At.Add(60 * time.Second).UnixMilli()
 		v.Members = append(v.Members, p.Member)
+		return nil, nil
+	case "vip.balance":
+		p, err := decode[AutoVIPBalance](c)
+		if err != nil {
+			return nil, err
+		}
+		v := s.VIPs[p.Expected.ID]
+		if v == nil || !reflect.DeepEqual(*v, p.Expected) || !v.Enabled || !v.AutoMembers || v.ManualPlacement || len(v.Members) < 2 {
+			return nil, ErrConflict
+		}
+		i := slices.IndexFunc(v.Members, func(m model.VIPMember) bool { return m.Node == p.Preferred })
+		n := s.Nodes[p.Preferred]
+		if i < 0 || n == nil || !n.VIPCapable || n.Maintenance || v.Members[i].ActivateAfter > c.At.UnixMilli() {
+			return nil, ErrConflict
+		}
+		m := v.Members[i]
+		v.Members = append([]model.VIPMember{m}, slices.Delete(slices.Clone(v.Members), i, i+1)...)
+		for i := range v.Members {
+			v.Members[i].Priority = max(110, 200-10*i)
+		}
+		// Do not force the existing owner into FAULT. VRRP handles the
+		// takeover after the preferred member is healthy and stable.
+		v.Preempt = true
+		v.PreemptDelay = max(30, v.PreemptDelay)
 		return nil, nil
 	case "vip.delete":
 		p, err := decode[Key](c)

@@ -105,6 +105,9 @@ func (a *App) registerRPC() {
 		}) (any, error) {
 			return a.DB.Metrics(ctx, p.From, p.Points)
 		}),
+		"resolver.history": handle(func(ctx context.Context, _ string, p struct{ Hours int }) (any, error) {
+			return a.resolverHistory(ctx, p.Hours)
+		}),
 		"vip.events": handle(func(ctx context.Context, _ string, p page) (any, error) { return a.DB.VIPEvents(ctx, max(20, p.Limit)) }),
 		"vip.yield": handle(func(_ context.Context, _ string, p struct {
 			ID string

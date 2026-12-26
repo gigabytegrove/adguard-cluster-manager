@@ -45,3 +45,7 @@ For one address across routed networks, announce it from each node with a routin
 ## Maintenance
 
 **Maintenance** on a node's page moves its virtual addresses away. DNS on its own address continues until you stop it.
+
+### Automatic preferred ownership
+
+Starting with 1.0.1, enabled automatic-membership addresses spread preferred ownership across their network's ready members. Once every node is updated and all members are healthy with VRRP running, the leader adjusts at most one preference per balancing cycle. Keepalived performs the actual move with at least 30 seconds of preemption delay; no member is forced into fault by the balancing process. The automatic placement checkbox can be turned off independently of automatic membership. Manual reordering or an explicit Move here pins that address's preference. Vote count does not affect data-plane failover. One VRRP address has one owner at a time, so two addresses can use at most two nodes simultaneously; clients choose between the two addresses. Other eligible members remain available for takeover.

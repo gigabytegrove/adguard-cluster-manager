@@ -257,6 +257,7 @@ func (a *App) startCluster(bootstrap bool) error {
 	go a.vipLoop(ctx)
 	go a.queryLoop(ctx)
 	go a.metricLoop(ctx)
+	go a.resolverHistoryLoop(ctx)
 	return nil
 }
 
