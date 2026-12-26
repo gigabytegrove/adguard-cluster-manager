@@ -987,6 +987,9 @@ func (a *App) apiRoutes(public func(string, handler), need func(string, string, 
 	need(V, "GET /filters", func(_ http.ResponseWriter, r *http.Request) (any, error) {
 		return M{"nodes": fan[agh.FilterStatus](a, r.Context(), nil, "filters", nil), "presets": security.Presets}, nil
 	})
+	need(V, "GET /filters/catalog", func(_ http.ResponseWriter, _ *http.Request) (any, error) {
+		return catalogView(), nil
+	})
 	need(O, "POST /filters/refresh", func(_ http.ResponseWriter, r *http.Request) (any, error) {
 		return fan[M](a, r.Context(), nil, "filters.refresh", nil), nil
 	})
@@ -1489,15 +1492,19 @@ func (a *App) validateFeed(ctx context.Context, u string) (any, error) {
 	if res.StatusCode != 200 {
 		return nil, fmt.Errorf("the server answered %s", res.Status)
 	}
-	b, err := io.ReadAll(io.LimitReader(res.Body, 64<<20))
+	b, err := io.ReadAll(io.LimitReader(res.Body, (64<<20)+1))
 	if err != nil {
 		return nil, err
+	}
+	if len(b) > 64<<20 {
+		return nil, errors.New("the list exceeds the 64 MiB validation limit")
 	}
 	head := bytes.ToLower(b[:min(len(b), 512)])
 	if bytes.Contains(head, []byte("<html")) || bytes.Contains(head, []byte("<!doctype")) {
 		return nil, errors.New("that address returns a web page, not a filter list")
 	}
 	rules, title := 0, ""
+	broad := false
 	for _, l := range strings.Split(string(b), "\n") {
 		l = strings.TrimSpace(l)
 		if t, ok := strings.CutPrefix(l, "! Title:"); ok && title == "" {
@@ -1506,8 +1513,9 @@ func (a *App) validateFeed(ctx context.Context, u string) (any, error) {
 		if t, ok := strings.CutPrefix(l, "# Title:"); ok && title == "" {
 			title = strings.TrimSpace(t)
 		}
-		if l != "" && l[0] != '!' && l[0] != '#' {
+		if l != "" && l[0] != '!' && l[0] != '#' && l[0] != '[' {
 			rules++
+			broad = broad || broadFilterRule(l)
 		}
 	}
 	if rules == 0 {
@@ -1525,7 +1533,7 @@ func (a *App) validateFeed(ctx context.Context, u string) (any, error) {
 			}
 		}
 	})
-	return map[string]any{"title": title, "rules": rules, "bytes": len(b), "duplicateOf": dup}, nil
+	return map[string]any{"title": title, "rules": rules, "bytes": len(b), "duplicateOf": dup, "broadRules": broad}, nil
 }
 
 // sameFeed treats http and https, and a trailing slash, as the same list.

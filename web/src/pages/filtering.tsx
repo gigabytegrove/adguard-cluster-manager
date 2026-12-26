@@ -14,8 +14,8 @@ export function Filtering() {
   </Page>
 }
 
-const impact: Record<string, [Any, string]> = { low: ['ok', 'Rarely breaks things'], medium: ['warn', 'May break some features'], high: ['bad', 'Will break things'] }
-const cat: Record<string, string> = { ads: 'Ads and tracking', malware: 'Malware', phishing: 'Phishing and scams', iot: 'Device telemetry', bypass: 'DNS bypass', abuse: 'Often abused' }
+const impact: Record<string, [Any, string]> = { low: ['off', 'Lower risk'], medium: ['warn', 'Moderate risk'], high: ['bad', 'High risk'], unknown: ['warn', 'Unclassified'] }
+const cat: Record<string, string> = { ads: 'Ads and tracking', malware: 'Malware', phishing: 'Phishing and scams', iot: 'Device telemetry', bypass: 'DNS bypass', abuse: 'Often abused', service: 'Service blocking', content: 'Content restrictions', allow: 'Filtering exceptions' }
 
 function Lists({ kind }: { kind: string }) {
   const s = useSection<Any[]>(kind)
@@ -27,38 +27,87 @@ function Lists({ kind }: { kind: string }) {
   const save = (l: Any[], m: string, d?: string) => s.save(l, m, d)
   return <Data q={s.q}>{() => s.value && <>
     <Overridden s={s} />{!e && !presets && <Problem text={s.error} />}
-    <Section title={white ? 'Allowlists' : 'Blocklists'} flush about={white ? 'Domains on these lists are never blocked.' : 'Each node downloads the lists itself, so blocking continues if another node is down.'} actions={op && <>{!white && <Button onClick={() => setPresets(true)}>Choose from presets</Button>}<Button kind="primary" onClick={() => setE({ name: '', url: '' })}>Add list</Button></>}>
+    <Section title={white ? 'Allowlists' : 'Blocklists'} flush about={white ? 'Domains on these lists are never blocked.' : 'Each node downloads the lists itself, so blocking continues if another node is down.'} actions={op && <>{!white && <Button onClick={() => setPresets(true)}>Browse all blocklists</Button>}<Button kind="primary" onClick={() => setE({ name: '', url: '' })}>Add list</Button></>}>
       {s.value.length ? <table class="tbl"><thead><tr><th>List</th><th class="num">Rules</th><th>Last updated</th><th>State</th><th></th></tr></thead><tbody>{s.value.map((l, i) => {
         const n = info(l.url), have = n.filter((x: Any) => x.x), bad = l.enabled ? n.filter((x: Any) => x.ok && (!x.x || !x.x.rules_count)) : []
         const old = have.map((x: Any) => x.x.last_updated).filter(Boolean).sort()[0]
         return <tr key={l.url}><td><b class="font-semibold">{l.name}</b><div class="hint mono">{l.url}</div></td><td class="num">{have.length ? num(Math.max(...have.map((x: Any) => x.x.rules_count))) : 'unknown'}</td><td>{old ? when(old) : l.enabled ? 'not yet' : ''}</td>
           <td>{!l.enabled ? <State t="off">Off</State> : bad.length ? <State t="warn">Not loaded on {bad.map((x: Any) => x.name).join(', ')}</State> : <State t="ok">On</State>}</td>
-          <td class="num whitespace-nowrap">{op && <><Button small disabled={s.busy} onClick={() => void save(s.value!.map((x, k) => k === i ? { ...x, enabled: !x.enabled } : x), `${l.enabled ? 'Switched off' : 'Switched on'} ${l.name}`)}>{l.enabled ? 'Turn off' : 'Turn on'}</Button> <Button small kind="quiet" aria-label={'Delete ' + l.name} onClick={() => confirmThen({ title: `Delete ${l.name}?`, body: 'Every node stops using this list.', action: 'Delete', danger: true, run: async () => { if (!await save(s.value!.filter((_, k) => k !== i), `Deleted list ${l.name}`, 'Deleted')) throw new Error('Reload the page and try again.') } })}><Icon n="trash" /></Button></>}</td></tr>
-      })}</tbody></table> : <Empty>{white ? 'No allowlists. Single exceptions are easier to keep as custom rules.' : 'Nothing is blocked by a list yet. Start with one general list from the presets.'}</Empty>}
+          <td class="num whitespace-nowrap">{op && <><Button small disabled={s.busy} onClick={() => { const run = async () => { if (!await save(s.value!.map((x, k) => k === i ? { ...x, enabled: !x.enabled } : x), `${l.enabled ? 'Switched off' : 'Switched on'} ${l.name}`)) throw new Error('Reload the page and try again.') }; if (l.enabled || white) void run().catch(e => toast(e.message, 'bad')); else confirmThen({ title: 'Enable ' + l.name + '?', body: 'This activates the entire list across every node. It may block critical services; review its purpose in the catalog before enabling.', action: 'Enable across cluster', danger: true, run }) }}>{l.enabled ? 'Turn off' : 'Turn on'}</Button> <Button small kind="quiet" aria-label={'Delete ' + l.name} onClick={() => confirmThen({ title: `Delete ${l.name}?`, body: 'Every node stops using this list.', action: 'Delete', danger: true, run: async () => { if (!await save(s.value!.filter((_, k) => k !== i), `Deleted list ${l.name}`, 'Deleted')) throw new Error('Reload the page and try again.') } })}><Icon n="trash" /></Button></>}</td></tr>
+      })}</tbody></table> : <Empty>{white ? 'No allowlists. Single exceptions are easier to keep as custom rules.' : 'Nothing is blocked by a list yet. Start with one general list from the catalog.'}</Empty>}
     </Section>
     {!white && <Engine />}
     {e && <AddList e={e} setE={setE} s={s} kind={kind} />}
-    {presets && f.data && <Presets s={s} list={f.data.presets} onClose={() => setPresets(false)} />}
+    {presets && <Presets s={s} onClose={() => setPresets(false)} />}
   </>}</Data>
 }
 
 function AddList({ e, setE, s, kind }: Any) {
   const [r, setR] = useState<Any>(null)
+  const [review, setReview] = useState(false)
   const act = useAction()
-  return <Dialog title={kind === 'allowlists' ? 'Add allowlist' : 'Add blocklist'} onClose={() => setE(null)} footer={<><Button onClick={() => setE(null)}>Cancel</Button>{r && !r.duplicateOf ? <Button kind="primary" busy={s.busy} onClick={async () => { if (await s.save([...s.value, { name: e.name || r.title || e.url, url: e.url.trim(), enabled: true }], `Added list ${e.name || r.title || e.url}`)) setE(null) }}>Add for all nodes</Button> : <Button kind="primary" busy={act.busy} disabled={!e.url} onClick={() => void act.run(async () => setR(await api('POST', '/filters/validate', { url: e.url.trim() })))}>Check list</Button>}</>}>
-    <Input label="Web address" mono value={e.url} onChange={(url: string) => { setR(null); setE({ ...e, url }) }} placeholder="https://" autofocus /><Input label="Name" hint="Leave empty to use the list's own title." value={e.name} onChange={(name: string) => setE({ ...e, name })} />
-    <Problem text={act.error || s.error} />{r && (r.duplicateOf ? <Notice t="warn" title={`You already use this list as “${r.duplicateOf}”`} /> : <Facts cols={1} items={[['Title', r.title || 'none given'], ['Rules', num(r.rules)], ['Size', bytes(r.bytes)]]} />)}
+  const white = kind === 'allowlists'
+  const add = async () => {
+    if (await s.save([...s.value, { name: e.name || r.title || e.url, url: e.url.trim(), enabled: true }], `Added list ${e.name || r.title || e.url}`)) setE(null)
+  }
+  return <Dialog title={review ? 'Confirm custom blocklist' : white ? 'Add allowlist' : 'Add blocklist'} onClose={() => !s.busy && setE(null)} footer={<>
+    <Button disabled={s.busy} onClick={() => review ? setReview(false) : setE(null)}>{review ? 'Back' : 'Cancel'}</Button>
+    {review ? <Button kind="danger" busy={s.busy} onClick={add}>Confirm and enable cluster-wide</Button> : r && !r.duplicateOf ? <Button kind="primary" busy={s.busy} onClick={() => white ? void add() : setReview(true)}>Add for all nodes</Button> : <Button kind="primary" busy={act.busy} disabled={!e.url} onClick={() => void act.run(async () => setR(await api('POST', '/filters/validate', { url: e.url.trim() })))}>Check list</Button>}
+  </>}>
+    {review ? <Notice t={r.broadRules ? 'bad' : 'warn'} title={r.broadRules ? 'Potentially disruptive rules detected' : 'Unclassified external blocklist'}>This list will apply to every node. {r.broadRules ? 'It contains broad blocking rules that may prevent critical DNS resolution or access to major services.' : 'Its compatibility has not been established. It may block legitimate sites, devices or services.'} Confirm only if you intend to accept this risk.</Notice> : <>
+      <Input label="Web address" mono disabled={act.busy} value={e.url} onChange={(url: string) => { setR(null); setE({ ...e, url }) }} placeholder="https://" autofocus />
+      <Input label="Name" hint="Leave empty to use the list's own title." value={e.name} onChange={(name: string) => setE({ ...e, name })} />
+    </>}
+    <Problem text={act.error || s.error} />{r && (r.duplicateOf ? <Notice t="warn" title={`You already use this list as “${r.duplicateOf}”`} /> : <Facts cols={1} items={[['Title', r.title || 'none given'], ['Records', num(r.rules)], ['Size', bytes(r.bytes)]]} />)}
   </Dialog>
 }
 
-function Presets({ s, list, onClose }: Any) {
+const feedKey = (u: string) => u.toLowerCase().replace(/^https?:\/\//, '').replace(/\/$/, '')
+function Presets({ s, onClose }: Any) {
+  const q = useApi<Any>('/filters/catalog', [], 5000)
   const [sel, setSel] = useState<string[]>([])
-  const have = new Set(s.value.map((l: Any) => l.url))
-  const high = list.filter((p: Any) => sel.includes(p.url) && p.impact === 'high')
-  return <Dialog title="Blocklist presets" wide onClose={onClose} footer={<><Button onClick={onClose}>Cancel</Button><Button kind="primary" busy={s.busy} disabled={!sel.length} onClick={async () => { if (await s.save([...s.value, ...list.filter((p: Any) => sel.includes(p.url)).map((p: Any) => ({ name: p.name, url: p.url, enabled: true }))], 'Added ' + plural(sel.length, 'preset list'))) onClose() }}>Add {sel.length ? plural(sel.length, 'list') : ''}</Button></>}>
-    <p class="max-w-[46rem]">One general list is enough for most homes. Several general lists overlap and only use more memory. All of them are served by the AdGuard list registry.</p>
-    {high.length > 0 && <Notice t="warn" title={`${high.map((p: Any) => p.name).join(' and ')} will break some sites or apps`}>Be ready to add exceptions under custom rules.</Notice>}<Problem text={s.error} />
-    <div class="overflow-x-auto"><table class="tbl"><thead><tr><th>List</th><th>Blocks</th><th>Impact</th></tr></thead><tbody>{list.map((p: Any) => <tr key={p.id}><td class="min-w-64"><Check label={p.name} disabled={have.has(p.url)} checked={have.has(p.url) || sel.includes(p.url)} hint={<>{p.about} <a href={p.homepage} target="_blank" rel="noreferrer">Project page</a>{have.has(p.url) && ' Already in use.'}</>} onChange={v => setSel(v ? [...sel, p.url] : sel.filter(x => x !== p.url))} /></td><td>{cat[p.category]}</td><td><State t={impact[p.impact][0]}>{impact[p.impact][1]}</State></td></tr>)}</tbody></table></div>
+  const [find, setFind] = useState('')
+  const [category, setCategory] = useState('')
+  const [risk, setRisk] = useState('')
+  const [review, setReview] = useState(false)
+  const list: Any[] = q.data?.entries ?? []
+  const have = new Set<string>(s.value.map((l: Any) => feedKey(l.url)))
+  const picked = list.filter(p => sel.includes(p.url) && !p.deprecated && !have.has(feedKey(p.url)))
+  const risky = picked.filter(p => p.impact === 'high' || p.impact === 'unknown')
+  const categories = [...new Set<string>(list.map(p => p.category))].sort((a,b) => (cat[a] || a).localeCompare(cat[b] || b))
+  const rows = list.filter(p => (!category || p.category === category) && (!risk || p.impact === risk) && [p.name, p.description, p.group, cat[p.category] || p.category].join(' ').toLowerCase().includes(find.toLowerCase()))
+  const add = async () => {
+    if (await s.save([...s.value, ...picked.map(p => ({ name: p.name, url: p.url, enabled: true }))], 'Added ' + plural(picked.length, 'blocklist'))) onClose()
+  }
+  return <Dialog title={review ? 'Confirm potentially disruptive blocklists' : 'Blocklist catalog'} wide onClose={() => !s.busy && onClose()} footer={<>
+    <Button disabled={s.busy} onClick={() => review ? setReview(false) : onClose()}>{review ? 'Back to catalog' : 'Cancel'}</Button>
+    <Button kind={review ? 'danger' : 'primary'} busy={s.busy} disabled={!picked.length} onClick={() => !review && risky.length ? setReview(true) : void add()}>{review ? 'Confirm and enable cluster-wide' : picked.length ? 'Add ' + plural(picked.length, 'list') : 'Add selected lists'}</Button>
+  </>}>
+    <Problem text={s.error} />
+    {review ? <>
+      <Notice t="bad" title="These lists may disrupt access to legitimate services">All selected lists will be enabled on every node. DNS, login, VPNs, streaming or device features may be affected. Make sure you can access this manager and restore filtering if necessary.</Notice>
+      {risky.map(p => <div key={p.id} class="border-b border-line pb-3"><b>{p.name}</b><p class="hint">{p.reason}</p></div>)}
+      <p>{plural(picked.length, 'list')} will be activated across the cluster.</p>
+    </> : <Data q={q}>{d => <>
+      <p>Browse the complete AdGuard DNS filter registry. Start with a general list; overlapping subscriptions consume extra memory without necessarily improving coverage.</p>
+      {d.error && <Notice t="warn" title="Registry refresh unavailable">{d.error}</Notice>}
+      <div class="grid gap-3 sm:grid-cols-3">
+        <Input label="Search lists" value={find} onChange={setFind} placeholder="Name or purpose" />
+        <Select label="Category" options={ [['', 'All categories'], ...categories.map((x): [string,string] => [x, cat[x] || x])] } value={category} onChange={setCategory} />
+        <Select label="Impact" options={ [['', 'All risk levels'], ...Object.keys(impact).map((x): [string,string] => [x, impact[x][1])] } value={risk} onChange={setRisk} />
+      </div>
+      <div class="flex flex-wrap justify-between gap-2 hint"><span>{num(rows.length)} of {num(list.length)} lists · {num(picked.length)} selected</span><span>{d.source} · {num(list.filter(p => p.rules != null).length)} measured{d.loading ? ' · Measuring records…' : ''}</span></div>
+      <p class="hint">Records count non-comment filter lines, not unique blocked domains. Impact is an estimate, not a guarantee. File size is not runtime memory usage.</p>
+      {risky.length > 0 && <Notice t="warn" title={plural(risky.length, 'high-risk or unclassified list') + ' selected'}>Review and confirm these selections before they are enabled.</Notice>}
+      <div class="overflow-x-auto"><table class="tbl"><thead><tr><th>List and purpose</th><th>Category</th><th class="num">Records / size</th><th>Impact</th></tr></thead><tbody>
+        {rows.map(p => <tr key={p.id}>
+          <td class="min-w-64"><Check label={p.name} disabled={p.deprecated || have.has(feedKey(p.url))} checked={have.has(feedKey(p.url)) || sel.includes(p.url)} hint={<>{p.description}{' '}{p.homepage && <a href={p.homepage} target="_blank" rel="noreferrer">Project page</a>}{p.deprecated && ' Deprecated.'}{have.has(feedKey(p.url)) && ' Already installed.'}</>} onChange={v => setSel(v ? [...sel, p.url] : sel.filter(x => x !== p.url))} /><div class="hint mt-1">Version {p.version || 'unknown'}{p.updated && ' · ' + p.updated.slice(0,10)}</div></td>
+          <td>{cat[p.category] || p.category}{p.group !== p.category && <div class="hint">{p.group}</div>}</td>
+          <td class="num whitespace-nowrap">{p.rules != null ? <>{num(p.rules)}<div class="hint">{bytes(p.bytes)}</div><div class="hint">{p.measured?.slice(0,10)}</div></> : p.deprecated ? 'Deprecated' : p.countError || (d.loading ? 'Measuring…' : 'Unavailable')}</td>
+          <td class="min-w-48"><State t={impact[p.impact]?.[0] || 'warn'}>{impact[p.impact]?.[1] || 'Unclassified'}</State><div class="hint mt-1">{p.reason}</div></td>
+        </tr>)}
+      </tbody></table>{!rows.length && <Empty>No lists match your filters.</Empty>}</div>
+    </>}</Data>}
   </Dialog>
 }
 
