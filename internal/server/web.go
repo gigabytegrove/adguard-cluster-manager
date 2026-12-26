@@ -638,7 +638,7 @@ func (a *App) apiRoutes(public func(string, handler), need func(string, string, 
 		a.updates.mu.Lock()
 		up := slices.Clone(a.updates.List)
 		a.updates.mu.Unlock()
-		return M{"cluster": a.clusterView(), "nodes": ns, "vips": vipViews(a), "events": evs, "pending": pend, "updates": up, "plan": plan}, nil
+		return M{"cluster": a.clusterView(), "nodes": ns,"networks":a.serviceNetworks(), "vips": vipViews(a), "events": evs, "pending": pend, "updates": up, "plan": plan}, nil
 	})
 	need(V, "GET /cluster", func(http.ResponseWriter, *http.Request) (any, error) {
 		return M{"cluster": a.clusterView(), "nodes": a.nodeViews(), "vips": vipViews(a), "discovered": a.openNodes(), "autoVoters": a.settings().AutoVoters}, nil
@@ -1037,14 +1037,29 @@ func (a *App) apiRoutes(public func(string, handler), need func(string, string, 
 	})
 
 	// Virtual addresses.
-	need(V, "GET /vips", func(_ http.ResponseWriter, r *http.Request) (any, error) {
+	need(V,"GET /networks",func(_ http.ResponseWriter,r *http.Request)(any,error){return a.serviceNetworks(),nil})
+ need(A,"PUT /networks/{id}",func(_ http.ResponseWriter,r *http.Request)(any,error){
+ if !a.networkReady(){return nil,fail(409,"Upgrade all nodes to 1.0.4 before changing service networks")}
+ n,err:=body[model.ServiceNetwork](r)
+ if err!=nil{return nil,err}
+ n.ID=r.PathValue("id")
+ if n.ID=="new"{n.ID=secret.ID("net")}else if _,ok:=a.serviceNetworks()[n.ID];!ok{return nil,consensus.ErrNotFound}
+ _,err=a.propose(r.Context(),"network.put",principalOf(r).who(),n)
+ return M{"id":n.ID},err
+ })
+ need(A,"DELETE /networks/{id}",func(_ http.ResponseWriter,r *http.Request)(any,error){
+ if !a.networkReady(){return nil,fail(409,"Upgrade all nodes to 1.0.4")}
+ _,err:=a.propose(r.Context(),"network.delete",principalOf(r).who(),consensus.Key{ID:r.PathValue("id")})
+ return okay,err
+ })
+ need(V, "GET /vips", func(_ http.ResponseWriter, r *http.Request) (any, error) {
 		rs := fan[[]store.VIPEvent](a, r.Context(), nil, "vip.events", page{Limit: 100})
 		for i := range rs {
 			for j := range rs[i].Data {
 				rs[i].Data[j].Node = rs[i].Node
 			}
 		}
-		return M{"vips": vipViews(a), "nodes": a.nodeViews(), "events": collect(rs, func(x, y store.VIPEvent) bool { return x.TS > y.TS }, 200)}, nil
+		return M{"networks":a.serviceNetworks(),"vips": vipViews(a), "nodes": a.nodeViews(), "events": collect(rs, func(x, y store.VIPEvent) bool { return x.TS > y.TS }, 200)}, nil
 	})
 	need(A, "PUT /vips/{id}", func(_ http.ResponseWriter, r *http.Request) (any, error) {
 		v, err := body[model.VIP](r)
@@ -1070,7 +1085,8 @@ func (a *App) apiRoutes(public func(string, handler), need func(string, string, 
 		if err = vip.Validate(&v, nodes); err != nil {
 			return nil, err
 		}
-		if err = a.vipFits(v); err != nil {
+		if v.NetworkID!=""&&!a.networkReady(){return nil,fail(409,"Upgrade all nodes to 1.0.4")}
+ if err = a.vipFits(v); err != nil {
 			return nil, err
 		}
 		_, err = a.propose(r.Context(), "vip.put", principalOf(r).who(), v)
@@ -1400,19 +1416,22 @@ func (a *App) newEnrollToken(ctx context.Context, w who, minutes int, role strin
 
 // vipFits refuses addresses that could not work on the chosen interfaces.
 func (a *App) vipFits(v model.VIP) error {
-	_, want, err := net.ParseCIDR(v.Address)
+	network:=a.serviceNetworks()[v.NetworkID]
+ if v.NetworkID!=""{if err:=network.CheckVIP(v);err!=nil{return err};if !v.Enabled{return nil}}
+ _, want, err := net.ParseCIDR(v.Address)
 	if err != nil {
 		return err
 	}
 	ip := strings.SplitN(v.Address, "/", 2)[0]
 	for _, m := range v.Members {
 		p, ok := a.peerState(m.Node)
-		if !ok {
-			continue // validated by the node itself when it returns
+		if !ok || p.Live==nil {
+ if v.NetworkID!=""{return fmt.Errorf("cannot verify service interface on %s",a.nodeName(m.Node))}
+ continue // validated by the node itself when it returns
 		}
 		on := false
 		for _, i := range p.Live.Interfaces {
-			if x := net.ParseIP(i.Address); i.Interface == m.Interface && x != nil && want.Contains(x) {
+			if x := net.ParseIP(i.Address); i.Interface == m.Interface && x != nil && want.Contains(x) && (v.NetworkID==""||i.Up&&i.Address==network.Links[m.Node].Address) {
 				on = true
 			}
 			if i.Address == ip && !slices.Contains(p.Live.VIP.Owned, v.ID) {
@@ -1566,7 +1585,8 @@ func (a *App) bundle(ctx context.Context) ([]byte, error) {
 	}
 	put("cluster.json", a.clusterView())
 	put("nodes.json", a.nodeViews())
-	put("vips.json", vipViews(a))
+	put("networks.json",a.serviceNetworks())
+ put("vips.json", vipViews(a))
 	put("settings.json", publicSettings(a.settings()))
 	put("events.json", fan[[]store.Event](a, ctx, nil, "events", page{Limit: 500}))
 	put("sync.json", fan[[]store.SyncTx](a, ctx, nil, "sync.list", page{Limit: 100}))

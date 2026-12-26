@@ -1,3 +1,4 @@
+import { useClientNetwork } from './networks'
 import { useEffect, useRef, useState } from 'preact/hooks'
 import { Any, api, can, ms, num, useApi, when } from '../lib'
 import { Button, Dialog, Empty, Facts, Icon, Input, Json, Missing, Page, Select, State } from '../ui'
@@ -8,6 +9,7 @@ const cats: Record<string, string> = { ads: 'Ads and tracking', malware: 'Malwar
 const blank = { node: '', client: '', domain: '', type: '', decision: '', rcode: '', category: '', from: '', to: '' }
 
 export function Queries() {
+  const net=useClientNetwork()
   const nodes = useApi<Any[]>('/nodes')
   const [f, setF] = useState(() => { const p = new URLSearchParams(location.search); return { ...blank, domain: p.get('domain') ?? '', client: p.get('client') ?? '' } })
   const [live, setLive] = useState(true)
@@ -65,7 +67,7 @@ export function Queries() {
     {live ? <Button onClick={() => setPaused(!paused)}><Icon n={paused ? 'play' : 'pause'} />{paused ? `Resume${held ? `, ${num(held)} waiting` : ''}` : 'Pause'}</Button> : null}
     <Button onClick={() => exp('csv')}>Export CSV</Button><Button onClick={() => exp('json')}>Export JSON</Button></>}>
     <form class="panel p-4 grid grid-cols-2 md:grid-cols-4 xl:grid-cols-8 gap-3 mb-4" onSubmit={e => e.preventDefault()} aria-label="Filters">
-      <Input label="Domain" value={f.domain} onChange={set('domain')} /><Input label="Client" value={f.client} onChange={set('client')} />
+      {net.filter}<Input label="Domain" value={f.domain} onChange={set('domain')} /><Input label="Client" value={f.client} onChange={set('client')} />
       <Select label="Node" value={f.node} onChange={set('node')} options={[['', 'All'], ...(nodes.data ?? []).map(n => [n.id, n.name] as [string, string])]} />
       <Select label="Decision" value={f.decision} onChange={set('decision')} options={[['', 'All'], ['allowed', 'Allowed'], ['blocked', 'Blocked'], ['rewritten', 'Rewritten']]} />
       <Select label="Type" value={f.type} onChange={set('type')} options={['', 'A', 'AAAA', 'HTTPS', 'SVCB', 'CNAME', 'MX', 'TXT', 'PTR', 'SRV', 'NS', 'SOA', 'ANY'].map(x => [x, x || 'All'])} />
@@ -79,11 +81,11 @@ export function Queries() {
     <Missing items={missing} />
     {error && <p class="text-err mb-3" role="alert">{error}</p>}
     <div class="panel overflow-x-auto"><table class="tbl"><thead><tr><th>Time</th><th>Domain</th><th>Decision</th><th>Client</th><th>Node</th><th>Response</th><th class="num">Duration</th></tr></thead><tbody>
-      {rows.map(q => <tr key={q.node + q.id} data-link onClick={() => setPick(q)}>
+      {rows.filter(q=>net.match(q.client)).map(q => <tr key={q.node + q.id} data-link onClick={() => setPick(q)}>
         <td class="whitespace-nowrap">{when(q.ts, true)}</td>
         <td class="min-w-52"><button class="mono text-left font-semibold" onClick={e => { e.stopPropagation(); setPick(q) }}>{q.domain || '.'}</button> <span class="hint">{q.type}</span></td>
         <td class="min-w-40">{q.decision === 'blocked' ? <><State t="bad">Blocked</State><div class="hint">{cats[q.category] ?? q.category}{q.list ? ', ' + q.list : ''}</div></> : q.decision === 'rewritten' ? <State t="off">Rewritten</State> : <State t="ok">Allowed</State>}</td>
-        <td class="mono">{q.clientName || q.client}{q.clientName && <div class="hint">{q.client}</div>}</td><td>{name[q.node] ?? ''}</td>
+        <td class="mono">{q.clientName || q.client}{net.label(q.client)}{q.clientName && <div class="hint">{q.client}</div>}</td><td>{name[q.node] ?? ''}</td>
         <td>{q.rcode}{q.cached && <div class="hint">from cache</div>}</td><td class="num whitespace-nowrap">{ms(q.us)}</td></tr>)}</tbody></table>
       {!rows.length && !busy && <Empty>No requests match. {JSON.stringify(f) === JSON.stringify(blank) ? 'Point a device at one of the cluster addresses to see its lookups here.' : 'Try fewer filters.'}</Empty>}
       {busy && !rows.length && <p class="px-4 py-6 text-dim">Loading…</p>}</div>

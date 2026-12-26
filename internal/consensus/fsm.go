@@ -484,7 +484,17 @@ func apply(s *model.State, c Command) (any, error) {
 		}
 		return nil, nil
 
-	case "vip.put":
+	case "network.put":
+ n,err:=decode[model.ServiceNetwork](c)
+ if err!=nil{return nil,err}
+ return nil,s.PutNetwork(n)
+ case "network.delete":
+ k,err:=decode[Key](c)
+ if err!=nil{return nil,err}
+ for _,v:=range s.VIPs{if v.NetworkID==k.ID{return nil,errors.New("remove the network's virtual addresses first")}}
+ delete(s.Networks,k.ID)
+ return nil,nil
+ case "vip.put":
 		p, err := decode[model.VIP](c)
 		if err != nil {
 			return nil, err
@@ -493,11 +503,12 @@ func apply(s *model.State, c Command) (any, error) {
 			if v.ID != p.ID && v.Address == p.Address {
 				return nil, errors.New("that virtual address is already configured")
 			}
-			if v.ID != p.ID && v.VRID == p.VRID {
+			if v.ID != p.ID && v.NetworkID==p.NetworkID && v.VRID == p.VRID {
 				return nil, fmt.Errorf("router ID %d is already used by %s", p.VRID, v.Name)
 			}
 		}
-		s.VIPs[p.ID] = &p
+		if err:=s.CheckNetworkVIP(p);err!=nil{return nil,err}
+ s.VIPs[p.ID] = &p
 		return nil, nil
 	case "vip.member.add":
 		p, err := decode[AutoVIPMember](c)
@@ -518,7 +529,8 @@ func apply(s *model.State, c Command) (any, error) {
 		if p.Member.Interface == "" {
 			return nil, errors.New("a network interface is required")
 		}
-		p.Member.Priority = max(110, 200-10*len(v.Members))
+		if v.NetworkID!=""&&s.Networks[v.NetworkID].Links[p.Member.Node].Interface!=p.Member.Interface{return nil,ErrConflict}
+ p.Member.Priority = max(110, 200-10*len(v.Members))
 		p.Member.ActivateAfter = c.At.Add(60 * time.Second).UnixMilli()
 		v.Members = append(v.Members, p.Member)
 		return nil, nil
@@ -622,6 +634,7 @@ func dropNode(s *model.State, id string) {
 	delete(s.Nodes, id)
 	delete(s.Overrides, id)
 	delete(s.Status, id)
+ for key,network:=range s.Networks{delete(network.Links,id);if len(network.Links)==0{network.Enabled=false;s.Networks[key]=network}}
 	for k, p := range s.Pending {
 		if p.Node == id {
 			delete(s.Pending, k)

@@ -96,7 +96,7 @@ function StateTab({ n }: { n: Any }) {
       {can('admin') && <div class="mt-3"><Button small busy={act.busy} disabled={!n.online} onClick={() => void act.run(() => api('POST', `/nodes/${n.id}/rotate-certificate`, {}), 'A new certificate is in use')}>Rotate certificate</Button>{act.error && <p class="text-err mt-1">{act.error}</p>}</div>}
     </Section>
     <Section title="Network">
-      <table class="tbl -mx-3 -mt-2"><thead><tr><th>Interface</th><th>Address</th></tr></thead><tbody>{l.interfaces.map((i: Any) => <tr key={i.prefix}><td>{i.interface}<div class="hint mono">{i.mac}</div></td><td class="mono">{i.prefix}</td></tr>)}</tbody></table>
+      <table class="tbl -mx-3 -mt-2"><thead><tr><th>Interface</th><th>Address</th></tr></thead><tbody>{l.interfaces.map((i: Any) => <tr key={i.interface+'-'+i.prefix}><td>{i.interface}<div class="hint mono">{i.mac}</div></td><td class="mono">{i.prefix||'No address'} · {i.up?'Up':'Down'}</td></tr>)}</tbody></table>
       <p class="mt-3"><b class="font-semibold">Virtual addresses:</b> {l.vip.supported ? l.vip.owned.length ? `holds ${l.vip.owned.length}` : 'eligible, holds none' : l.vip.reason}</p>{l.vip.error && <p class="text-err">{l.vip.error}</p>}
     </Section>
     <Section title="Services" flush>

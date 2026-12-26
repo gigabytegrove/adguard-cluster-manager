@@ -3,6 +3,7 @@ package server
 import (
 	"context"
 	"net/netip"
+ "net"
 	"slices"
 	"sort"
 	"time"
@@ -64,7 +65,8 @@ func (a *App) includeVIPMembers(ctx context.Context) {
 	if !a.autoVIPReady() {
 		return // all replicas must understand the new replicated operation
 	}
-	var groups []model.VIP
+	networks:=a.serviceNetworks()
+ var groups []model.VIP
 	var nodes []model.Node
 	a.read(func(s *model.State) {
 		for _, v := range s.VIPs {
@@ -99,7 +101,7 @@ func (a *App) includeVIPMembers(ctx context.Context) {
 				same = false
 				break
 			}
-			x, e := netip.ParseAddr(hostOf(nodes[i].ClusterAddr))
+			host:=hostOf(nodes[i].ClusterAddr);if v.NetworkID!=""{host=networks[v.NetworkID].Links[m.Node].Address};x,e:=netip.ParseAddr(host)
 			if e != nil || !p.Contains(x) || x == p.Addr() {
 				same = false
 				break
@@ -116,7 +118,10 @@ func (a *App) includeVIPMembers(ctx context.Context) {
 			if !ok {
 				continue
 			}
-			iface := autoVIPInterface(v, n, state.Live)
+			candidate:=n
+ if v.NetworkID!=""{b,ok:=networks[v.NetworkID].Links[n.ID];if !ok{continue};candidate.ClusterAddr=net.JoinHostPort(b.Address,"1")}
+ iface := autoVIPInterface(v, candidate, state.Live)
+ if v.NetworkID!=""&&iface!=networks[v.NetworkID].Links[n.ID].Interface{continue}
 			if iface == "" {
 				continue
 			}

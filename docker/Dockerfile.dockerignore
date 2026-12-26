@@ -1,0 +1,8 @@
+**
+!build/
+!build/linux-*/
+!build/linux-*/adguard-cluster-manager
+!build/linux-*/agcm-dnscheck
+!docker/
+!docker/supervisor.py
+!docker/lease.py

@@ -85,7 +85,8 @@ func Addresses() []IfaceAddr {
 		if i.Flags&net.FlagLoopback != 0 {
 			continue
 		}
-		as, _ := i.Addrs()
+		before:=len(out)
+ as, _ := i.Addrs()
 		for _, a := range as {
 			n, ok := a.(*net.IPNet)
 			if !ok || n.IP.IsLinkLocalUnicast() {
@@ -94,8 +95,9 @@ func Addresses() []IfaceAddr {
 			ones, _ := n.Mask.Size()
 			out = append(out, IfaceAddr{i.Name, n.IP.String(), fmt.Sprintf("%s/%d", n.IP, ones), i.HardwareAddr.String(), i.Flags&net.FlagUp != 0})
 		}
-	}
-	return out
+ if before==len(out){out=append(out,IfaceAddr{Interface:i.Name,MAC:i.HardwareAddr.String(),Up:i.Flags&net.FlagUp!=0})}
+ }
+ return out
 }
 
 // PrimaryIP guesses the address other machines use to reach this one.
@@ -107,7 +109,7 @@ func PrimaryIP() string {
 		}
 	}
 	for _, a := range Addresses() {
-		if a.Up && !strings.HasPrefix(a.Interface, "docker") && !strings.HasPrefix(a.Interface, "veth") && net.ParseIP(a.Address).To4() != nil {
+		if a.Address!="" && a.Up && !strings.HasPrefix(a.Interface, "docker") && !strings.HasPrefix(a.Interface, "veth") && net.ParseIP(a.Address).To4() != nil {
 			return a.Address
 		}
 	}

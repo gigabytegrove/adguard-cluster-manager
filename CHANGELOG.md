@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.0.4 (candidate)
+
+- Add replicated service networks, per-node interface bindings, VLAN reconciliation and per-network VRRP sources and health probes.
+- Extend the existing VIP editor, dashboard, node diagnostics and IPv4 client-subnet views.
+- Add Docker packaging, process supervision, launch and qualification scripts. See docs/SERVICE-NETWORKS.md for limitations.
+
 ## 1.0.1
 
 - Distribute preferred VIP ownership across healthy automatic members, with delayed VRRP return and manual-placement override; unchanged consensus and quorum architecture.

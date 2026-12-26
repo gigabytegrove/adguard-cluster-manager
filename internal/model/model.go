@@ -134,6 +134,7 @@ type VIPMember struct {
 }
 
 type VIP struct {
+ NetworkID string `json:"networkId,omitempty"`
 	ID           string      `json:"id"`
 	Name         string      `json:"name"`
 	Address      string      `json:"address"` // CIDR notation
@@ -230,6 +231,7 @@ type UpdatePlan struct {
 }
 
 type State struct {
+ Networks map[string]ServiceNetwork `json:"networks,omitempty"`
 	Index           uint64                        `json:"index"` // log entry that produced this state
 	Cluster         Cluster                       `json:"cluster"`
 	Nodes           map[string]*Node              `json:"nodes"`

@@ -4,6 +4,8 @@
 
 <h1 align="center">AdGuard Cluster Manager</h1>
 
+[Service networks, VLANs, Docker installation and qualification status for 1.0.4](docs/SERVICE-NETWORKS.md)
+
 <p align="center"><strong>One DNS cluster. Shared policy. Floating addresses.</strong><br>
 Manage independent AdGuard Home servers as one high-availability DNS service, without a centralized runtime dependency.</p>
 

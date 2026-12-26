@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+"errors"
 	"net"
 	"net/netip"
 	"runtime"
@@ -608,9 +609,10 @@ func (a *App) vipInput() (in vip.Input, maintenance bool) {
 	var pol resolver.Policy
 	a.read(func(s *model.State) {
 		for _, v := range s.VIPs {
-			in.VIPs = append(in.VIPs, *v)
+			in.VIPs = append(in.VIPs, cloneVIP(*v))
 		}
-		for id, n := range s.Nodes {
+		in.Networks=snapshotNetworks(s)
+ for id, n := range s.Nodes {
 			in.PeerIP[id] = hostOf(n.ClusterAddr)
 		}
 		if n := s.Nodes[a.Cfg.NodeID]; n != nil {
@@ -672,7 +674,8 @@ func (a *App) vipLoop(ctx context.Context) {
 			if !mine {
 				in.VIPs = nil
 			}
-			err := a.vip.Apply(c, in)
+			linkErr:=reconcileLinks(c,&in)
+ err:=errors.Join(linkErr,a.vip.Apply(c,in))
 			cancel()
 			vipState.Lock()
 			vipState.err = errText(err)
@@ -780,13 +783,14 @@ var splitSeen = map[string]int{} // used by the leader loop only
 func (a *App) leaderVIPCheck() {
 	own := map[string][]string{}
 	for _, id := range a.nodeIDs() {
-		if p, ok := a.peerState(id); ok && p.Live != nil {
+		if p, ok := a.peerState(id); ok && p.Live != nil && time.Since(time.UnixMilli(p.At))<staleAfter {
 			for _, v := range p.Live.VIP.Owned {
 				own[v] = append(own[v], a.nodeName(id))
 			}
 		}
 	}
-	for v, n := range own {
+	for id:=range splitSeen{if len(own[id])<2{delete(splitSeen,id)}}
+ for v, n := range own {
 		if len(n) < 2 {
 			delete(splitSeen, v)
 			continue

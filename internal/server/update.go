@@ -171,6 +171,7 @@ func copyFile(src, dst string, mode os.FileMode) error {
 
 // applyUpdate updates one component on this node, verifies DNS and rolls back on failure.
 func (a *App) applyUpdate(ctx context.Context, key, version string) error {
+ if os.Getenv("AGCM_CONTAINER")=="1"{return errors.New("image-managed node: replace the container with its original state volume") }
 	verify := func() error {
 		var err error
 		for i := 0; i < 40; i++ {

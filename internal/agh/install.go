@@ -427,7 +427,11 @@ func InstallFresh(ctx context.Context, src string, o FreshOptions, log func(stri
 		return Found{}, errors.New("AdGuard Home did not save its configuration")
 	}
 	log("Registering the AdGuard Home service")
-	if _, err = platform.Run(ctx, bin, "-w", dir, "-c", cfg, "-s", "install"); err != nil {
+	if os.Getenv("AGCM_CONTAINER")=="1"&&runtime.GOOS=="linux"{
+ err=platform.InstallUnit(ctx,"AdGuardHome","[Service]\nExecStart="+bin+" -w "+dir+" -c "+cfg+"\n")
+ if err==nil{err=platform.Control(ctx,"AdGuardHome","start")}
+ }else{_,err=platform.Run(ctx,bin,"-w",dir,"-c",cfg,"-s","install")}
+ if err!=nil{
 		return Found{}, err
 	}
 	f := Found{Present: true, Binary: bin, WorkDir: dir, ConfigPath: cfg, Service: "AdGuardHome", Running: true}
@@ -437,7 +441,8 @@ func InstallFresh(ctx context.Context, src string, o FreshOptions, log func(stri
 
 // Uninstall removes a copy that this application installed.
 func Uninstall(ctx context.Context, bin, dir string, keepData bool) error {
-	_, err := platform.Run(ctx, bin, "-s", "uninstall")
+	var err error
+ if os.Getenv("AGCM_CONTAINER")=="1"&&runtime.GOOS=="linux"{err=platform.RemoveUnit(ctx,"AdGuardHome")}else{_,err=platform.Run(ctx,bin,"-s","uninstall")}
 	if !keepData && dir == InstallDir() {
 		err = errors.Join(err, os.RemoveAll(dir))
 	}
