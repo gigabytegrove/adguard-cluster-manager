@@ -498,6 +498,7 @@ func (a *App) maintenanceLoop() {
 			a.checkFeeds(a.ctx)
 			a.selfReport(a.ctx)
 		}
+		if n%5 == 0 && !s.ManagerFollowDisabled { a.followManagerVersion(a.ctx) }
 		if n%360 == 3 && s.UpdateCheck {
 			a.checkUpdates(a.ctx, true)
 		}

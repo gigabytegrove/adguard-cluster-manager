@@ -128,6 +128,7 @@ func (a *App) checkUpdates(ctx context.Context, notify bool) []Component {
 		have, avail := platform.PackageVersions(ctx, "keepalived")
 		out = append(out, Component{Key: "keepalived", Name: "Keepalived", Supported: have != "", Installed: have, Available: avail, Update: avail != "" && avail != have, Source: platform.OSRelease().Name + " packages"})
 	}
+	out = append(out, osComponents(ctx)...)
 	a.updates.mu.Lock()
 	a.updates.At, a.updates.List = time.Now().UnixMilli(), out
 	a.updates.mu.Unlock()
@@ -135,7 +136,7 @@ func (a *App) checkUpdates(ctx context.Context, notify bool) []Component {
 		for _, c := range out {
 			var last string
 			a.DB.Get("update.told."+c.Key, &last)
-			if c.Update && c.Available != last {
+			if c.Update && c.Key != "os" && c.Key != "reboot" && c.Available != last {
 				_ = a.DB.Set("update.told."+c.Key, c.Available)
 				a.event("update.available", "update", "info", c.Name+" "+c.Available+" is available", "Installed: "+c.Installed+".", c.Key)
 			}
@@ -414,6 +415,13 @@ func VerifySignature(key string, data, sig []byte) error {
 
 // planUpdates builds a plan that touches one node at a time, the leader last.
 func (a *App) planUpdates(ctx context.Context, by string, keys []string, allowMajor bool) (*model.UpdatePlan, error) {
+	if slices.Contains(keys, "os") || slices.Contains(keys, "reboot") {
+		blocked := false
+		a.read(func(st *model.State) {
+			for _, n := range st.Nodes { if n.Maintenance { blocked = true } }
+		})
+		if blocked { return nil, errors.New("a node is already in maintenance; finish or repair it before starting OS maintenance") }
+	}
 	p := &model.UpdatePlan{ID: secret.ID("plan"), CreatedAt: time.Now().UTC(), CreatedBy: by, Status: "running", Steps: []model.UpdateStep{}}
 	rs := fan[[]Component](a, ctx, nil, "updates", map[string]bool{"refresh": true})
 	leader := ""
@@ -425,16 +433,22 @@ func (a *App) planUpdates(ctx context.Context, by string, keys []string, allowMa
 		if !r.OK {
 			return nil, fmt.Errorf("%s is not reachable, so an update would reduce DNS capacity further: %s", r.Name, r.Error)
 		}
-		// Components are updated in dependency order; this program goes last.
-		for _, k := range []string{"unbound", "adguard", "keepalived", "manager"} {
+		// Components are updated in dependency order; reboot goes last.
+		for _, k := range []string{"unbound", "adguard", "keepalived", "manager", "os", "reboot"} {
 			i := slices.IndexFunc(r.Data, func(c Component) bool { return c.Key == k })
+			if slices.Contains(keys, k) && isOSAction(k) && (i < 0 || !r.Data[i].Supported) {
+				return nil, fmt.Errorf("%s does not support %s; no maintenance was started", r.Name, k)
+			}
 			if i < 0 || !slices.Contains(keys, k) {
 				continue
 			}
-			if c := r.Data[i]; c.Update && c.Supported && (!c.Major || allowMajor) {
+			if c := r.Data[i]; (c.Update || isOSAction(k)) && c.Supported && (!c.Major || allowMajor) {
 				p.Steps = append(p.Steps, model.UpdateStep{Node: r.Node, Component: k, From: c.Installed, To: c.Available, Status: "waiting", Log: []string{}})
 			}
 		}
+	}
+	if (slices.Contains(keys, "os") || slices.Contains(keys, "reboot")) && len(rs) < 2 {
+		return nil, errors.New("OS maintenance needs at least two DNS nodes so service can continue")
 	}
 	if len(p.Steps) == 0 {
 		return nil, errors.New("everything selected is already up to date")
@@ -445,7 +459,7 @@ func (a *App) planUpdates(ctx context.Context, by string, keys []string, allowMa
 func (a *App) scheduleUpdates(ctx context.Context) {
 	s := a.settings()
 	now := time.Now()
-	if !s.UpdateSchedule || int(now.Weekday()) != s.UpdateWeekday || now.Hour() != s.UpdateHour {
+	if (!s.UpdateSchedule && !s.OSUpdateSchedule && !s.OSRebootSchedule) || int(now.Weekday()) != s.UpdateWeekday || now.Hour() != s.UpdateHour {
 		return
 	}
 	day := now.Format("2006-01-02")
@@ -456,7 +470,11 @@ func (a *App) scheduleUpdates(ctx context.Context) {
 	if busy {
 		return
 	}
-	if p, err := a.planUpdates(ctx, "schedule", []string{"unbound", "adguard", "keepalived", "manager"}, false); err == nil {
+	var keys []string
+	if s.UpdateSchedule { keys = append(keys, "unbound", "adguard", "keepalived", "manager") }
+	if s.OSUpdateSchedule { keys = append(keys, "os") }
+	if s.OSRebootSchedule { keys = append(keys, "reboot") }
+	if p, err := a.planUpdates(ctx, "schedule", keys, false); err == nil {
 		_, _ = a.propose(ctx, "plan.put", system, p)
 	}
 }
@@ -490,8 +508,9 @@ func (a *App) resumePlan() {
 			if c := a.C(); c == nil || !c.IsLeader() {
 				return
 			}
+			if current := a.currentPlan(); current == nil || current.ID != p.ID || current.Status != "running" { return }
 			err := a.runStep(ctx, s, save)
-			if errors.Is(err, errHandedOver) {
+			if errors.Is(err, errHandedOver) || ctx.Err() != nil || a.C() == nil || !a.C().IsLeader() {
 				return
 			}
 			now := time.Now().UTC()
@@ -558,12 +577,13 @@ func (a *App) runStep(ctx context.Context, s *model.UpdateStep, save func() erro
 		if target.ID == "" {
 			return errors.New("the node is no longer a member")
 		}
-		if total > 1 && others == 0 {
+		if (total > 1 || isOSAction(s.Component)) && others == 0 {
 			return errors.New("no other node is answering DNS")
 		}
-		if target.Role == model.RoleVoter && s.Component == "manager" && voters > 2 && healthyVoters < voters/2+1 {
+		if target.Role == model.RoleVoter && (s.Component == "manager" || isOSAction(s.Component)) && voters > 2 && healthyVoters < voters/2+1 {
 			return errors.New("the cluster would lose its voting majority")
 		}
+		if target.Maintenance && target.MaintenanceWhy != "update" { return errors.New("the node is already in manual maintenance") }
 		if err := say("backup", "Backing up the node"); err != nil {
 			return err
 		}
@@ -578,15 +598,11 @@ func (a *App) runStep(ctx context.Context, s *model.UpdateStep, save func() erro
 			if err := say("draining", "Moving virtual addresses to other nodes"); err != nil {
 				return err
 			}
-			for i := 0; i < 30; i++ {
-				var l Live
-				if a.call(ctx, s.Node, "status", map[string]bool{"fresh": true}, &l) == nil && len(l.VIP.Owned) == 0 {
-					break
-				}
-				time.Sleep(time.Second)
-			}
 		}
-		if s.Node == c.NodeID && s.Component == "manager" && voters > 1 {
+		if total > 1 {
+			if err := a.waitUpdateDrain(ctx, s.Node); err != nil { a.endMaintenance(ctx, s.Node); return err }
+		}
+		if s.Node == c.NodeID && (s.Component == "manager" || isOSAction(s.Component)) && voters > 1 {
 			for _, n := range nodes {
 				if n.ID != c.NodeID && n.Role == model.RoleVoter && a.peerHealthy(n.ID) {
 					if err := say("handover", "Handing leadership to "+n.Name); err != nil {
@@ -602,20 +618,32 @@ func (a *App) runStep(ctx context.Context, s *model.UpdateStep, save func() erro
 				}
 			}
 		}
+		if isOSAction(s.Component) {
+			if s.Meta == nil { s.Meta = map[string]string{} }
+			if s.Meta["job"] == "" { s.Meta["job"] = secret.ID("osjob") }
+		}
 		if err := say("applying", "Installing "+s.Component+" "+s.To); err != nil {
 			return err
 		}
-		uctx, cancel := context.WithTimeout(ctx, 12*time.Minute)
-		err := a.call(uctx, s.Node, "update.apply", map[string]string{"component": s.Component, "version": s.To}, nil)
-		cancel()
-		if err != nil {
-			a.endMaintenance(ctx, s.Node)
-			return err
+		if !isOSAction(s.Component) {
+			uctx, cancel := context.WithTimeout(ctx, 12*time.Minute)
+			err := a.call(uctx, s.Node, "update.apply", map[string]string{"component": s.Component, "version": s.To}, nil)
+			cancel()
+			if err != nil {
+				a.endMaintenance(ctx, s.Node)
+				return err
+			}
 		}
+	}
+	if isOSAction(s.Component) {
+		if err := a.waitOSJob(ctx, s); err != nil { return err }
 	}
 	verify := func() error {
 		var last error
+		stable := time.Time{}
 		for end := time.Now().Add(6 * time.Minute); time.Now().Before(end); time.Sleep(2 * time.Second) {
+			if ctx.Err() != nil { return ctx.Err() }
+			if a.C() == nil || !a.C().IsLeader() { return errHandedOver }
 			var l Live
 			cctx, cancel := context.WithTimeout(ctx, 20*time.Second)
 			err := a.call(cctx, s.Node, "status", map[string]bool{"fresh": true}, &l)
@@ -632,12 +660,18 @@ func (a *App) runStep(ctx context.Context, s *model.UpdateStep, save func() erro
 			case l.Sync.Status != "synced" && l.Sync.Status != "held" && l.Sync.Status != "partial":
 				last = errors.New("the node has not synchronized yet")
 			default:
-				return nil
+				if !isOSAction(s.Component) { return nil }
+				if stable.IsZero() { stable = time.Now() }
+				if time.Since(stable) >= 30*time.Second { return nil }
+				continue
 			}
+			stable = time.Time{}
 		}
+		if last == nil { last = errors.New("DNS did not remain healthy long enough") }
 		return last
 	}
 	if err := verify(); err != nil {
+		if errors.Is(err, errHandedOver) { return err }
 		return fmt.Errorf("verification failed, so the node stays in maintenance mode: %w", err)
 	}
 	a.endMaintenance(ctx, s.Node)

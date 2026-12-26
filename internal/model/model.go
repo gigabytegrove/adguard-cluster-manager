@@ -191,6 +191,9 @@ type Settings struct {
 	BackupEnabled       bool      `json:"backupEnabled"`
 	UpdateCheck         bool      `json:"updateCheck"`
 	UpdateSchedule      bool      `json:"updateSchedule"`
+	OSUpdateSchedule    bool      `json:"osUpdateSchedule"`
+	OSRebootSchedule    bool      `json:"osRebootSchedule"`
+	ManagerFollowDisabled bool    `json:"managerFollowDisabled"`
 	UpdateWeekday       int       `json:"updateWeekday"`
 	UpdateHour          int       `json:"updateHour"`
 	DiscoveryAdvertise  bool      `json:"discoveryAdvertise"`

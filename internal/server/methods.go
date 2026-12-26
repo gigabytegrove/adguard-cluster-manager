@@ -132,6 +132,8 @@ func (a *App) registerRPC() {
 			go a.checkUpdates(a.ctx, false)
 			return true, err
 		}),
+		"os.job.start": handle(func(ctx context.Context, peer string, in osJobRequest) (any, error) { return a.startOSJob(ctx, peer, in) }),
+		"os.job.status": handle(func(_ context.Context, _ string, in osJobRequest) (any, error) { return a.osJobStatus(in.ID) }),
 		"backup.create": handle(func(ctx context.Context, _ string, in struct {
 			Kind, Passphrase string
 			History          bool

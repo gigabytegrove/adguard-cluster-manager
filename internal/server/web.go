@@ -1252,6 +1252,9 @@ func (a *App) apiRoutes(public func(string, handler), need func(string, string, 
 		if p == nil || p.Status != "running" {
 			return nil, fail(409, "No update is running")
 		}
+		for _, step := range p.Steps {
+			if step.Status == "running" && isOSAction(step.Component) { return nil, fail(409, "OS maintenance is running; wait until the current node has recovered") }
+		}
 		p.Status = "cancelled"
 		_, err := a.propose(r.Context(), "plan.put", principalOf(r).who(), p)
 		a.audit(r, "update.cancel", p.ID)
