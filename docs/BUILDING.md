@@ -1,6 +1,6 @@
 # Building
 
-Needs Go (version in `go.mod`), Node 22, [nfpm](https://nfpm.goreleaser.com) 2.49.2, NSIS and Python 3. On the Gigabyte Grove build server, clone to `/root/builds/adguard-cluster-manager`.
+Needs Go (version in `go.mod`), Node 22, [nfpm](https://nfpm.goreleaser.com) 2.49.2, NSIS and Python 3. On the Gigabyte Grove build server, use `/root/builds/adguard-cluster-manager` as the permanent workspace. All build dependencies, compilation, tests and packaging must run inside a dedicated disposable Docker container. Never install build dependencies on the host.
 
 ```sh
 ./release.sh        # tests, all platforms, packages, checksums → release/<version>/
@@ -13,8 +13,9 @@ A development package: `test/pack.sh`. One platform: `./build.sh linux/arm64`.
 ## Releasing
 
 1. Set `VERSION`, update `CHANGELOG.md`, add `docs/releases/v<version>.md`.
-2. Tag `v<version>` and push the tag. The workflow builds, installs on real Linux and Windows machines, and creates a **draft** release.
-3. Read the results and publish the draft.
+2. Build the exact commit in an isolated Docker container on dockeradm, running `./release.sh` there. GitHub Actions are disabled and are not used.
+3. Verify the output checksums and create a draft GitHub release targeting the built commit using the existing authenticated GitHub CLI on the host.
+4. Verify all uploaded assets, publish the stable release, then remove the dedicated build container. Retain the verified output and logs in the project workspace.
 
 ## Signing
 
