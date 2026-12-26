@@ -94,7 +94,7 @@ function Presets({ s, onClose }: Any) {
       <div class="grid gap-3 sm:grid-cols-3">
         <Input label="Search lists" value={find} onChange={setFind} placeholder="Name or purpose" />
         <Select label="Category" options={ [['', 'All categories'], ...categories.map((x): [string,string] => [x, cat[x] || x])] } value={category} onChange={setCategory} />
-        <Select label="Impact" options={ [['', 'All risk levels'], ...Object.keys(impact).map((x): [string,string] => [x, impact[x][1])] } value={risk} onChange={setRisk} />
+        <Select label="Impact" options={ [['', 'All risk levels'], ...Object.keys(impact).map((x): [string,string] => [x, impact[x][1]])] } value={risk} onChange={setRisk} />
       </div>
       <div class="flex flex-wrap justify-between gap-2 hint"><span>{num(rows.length)} of {num(list.length)} lists · {num(picked.length)} selected</span><span>{d.source} · {num(list.filter(p => p.rules != null).length)} measured{d.loading ? ' · Measuring records…' : ''}</span></div>
       <p class="hint">Records count non-comment filter lines, not unique blocked domains. Impact is an estimate, not a guarantee. File size is not runtime memory usage.</p>
