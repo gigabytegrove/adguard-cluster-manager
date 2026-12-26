@@ -498,6 +498,29 @@ func apply(s *model.State, c Command) (any, error) {
 		}
 		s.VIPs[p.ID] = &p
 		return nil, nil
+	case "vip.member.add":
+		p, err := decode[AutoVIPMember](c)
+		if err != nil {
+			return nil, err
+		}
+		v := s.VIPs[p.ID]
+		n := s.Nodes[p.Member.Node]
+		if v == nil || n == nil {
+			return nil, ErrNotFound
+		}
+		if !v.Enabled || !v.AutoMembers || v.Address != p.Address || n.ClusterAddr != p.ClusterAddr || !n.VIPCapable || n.Maintenance {
+			return nil, ErrConflict
+		}
+		if slices.ContainsFunc(v.Members, func(m model.VIPMember) bool { return m.Node == p.Member.Node }) {
+			return nil, nil
+		}
+		if p.Member.Interface == "" {
+			return nil, errors.New("a network interface is required")
+		}
+		p.Member.Priority = max(110, 200-10*len(v.Members))
+		p.Member.ActivateAfter = c.At.Add(60 * time.Second).UnixMilli()
+		v.Members = append(v.Members, p.Member)
+		return nil, nil
 	case "vip.delete":
 		p, err := decode[Key](c)
 		delete(s.VIPs, p.ID)

@@ -26,6 +26,8 @@ A virtual address is a DNS address held by one node at a time. When that node fa
 
 - All members must share one Layer 2 network. Use one or more addresses per network.
 - The first node in the list is preferred. Put a different node first for each address to share the load.
+- Use fixed member addresses (static configuration or DHCP reservations). The floating addresses must not be assigned permanently to any node.
+- Enable automatic membership for each virtual address to include healthy eligible nodes on its shared Layer 2 subnet, including new cluster members. The new member waits 60 seconds before starting VRRP so existing peers can learn it. This feature requires all nodes to run 1.0.0 or later. Automatic membership can be disabled to select nodes manually. It does not force a healthy current owner to give up an address; use Move here if desired.
 - A node gives up its addresses when a real DNS lookup through AdGuard Home and its resolver fails, not merely when a process stops. The lookup is answered inside the node, so an Internet outage does not make every node give up. A node that alone loses its Internet connection hands over too.
 - By default an address stays where it is after a failure. Moving back would mean a second interruption.
 - Expect a few seconds without an answer. Devices repeat the question or use the second address.

@@ -130,6 +130,7 @@ type VIPMember struct {
 	Node      string `json:"node"`
 	Interface string `json:"interface"`
 	Priority  int    `json:"priority"`
+	ActivateAfter int64 `json:"activateAfter,omitempty"` // Unix milliseconds; existing members learn the new peer first
 }
 
 type VIP struct {
@@ -146,6 +147,7 @@ type VIP struct {
 	Rise         int         `json:"rise"`
 	Fall         int         `json:"fall"`
 	Enabled      bool        `json:"enabled"`
+	AutoMembers  bool        `json:"autoMembers,omitempty"`
 }
 
 type Channel struct {

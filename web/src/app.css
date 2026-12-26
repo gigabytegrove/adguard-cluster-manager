@@ -13,29 +13,29 @@
   --color-copper: var(--copper); --color-coppertint: var(--coppertint); --color-coppertext: var(--coppertext); --color-ok: var(--ok); --color-warn: var(--warn); --color-warntint: var(--warntint);
   --color-err: var(--err); --color-errtint: var(--errtint); --color-transparent: transparent;
   --font-sans: "Hyper", system-ui, sans-serif; --font-mono: "HyperMono", ui-monospace, monospace;
-  --radius-sm: 4px; --radius: 7px; --radius-md: 9px; --radius-lg: 13px;
-  --shadow-card: var(--shadow); --shadow-pop: 0 12px 40px -8px rgb(8 30 20 / .35);
+  --radius-sm: 4px; --radius: 7px; --radius-md: 9px; --radius-lg: 7px;
+  --shadow-card: var(--shadow); --shadow-pop: 0 12px 40px -8px rgb(30 28 34 / .35);
 }
 
 :root {
-  --bg: #EDF3EF; --surface: #FFFFFF; --sunken: #F3F7F4; --ink: #14231B; --dim: #536459; --line: #DCE6DF; --line2: #7A8D81;
-  --accent: #17724A; --accentink: #FFFFFF; --tint: #DFF2E6; --leaf: #3FB871; --side: #0D2C1F; --side2: #174230; --sideink: #C6DDCF;
-  --copper: #C9762F; --coppertint: #FCEBDB; --coppertext: #8A4A17; --chart: #0A6B45; --chart2: #C9762F;
-  --ok: #17724A; --warn: #855300; --warntint: #FDF1D6; --err: #B42318; --errtint: #FDE9E6; color-scheme: light;
-  --shadow: 0 1px 2px rgb(13 44 31 / .05), 0 10px 28px -16px rgb(13 44 31 / .22);
+  --bg: #F5F4F1; --surface: #FFFFFF; --sunken: #EEEDE9; --ink: #262529; --dim: #59565F; --line: #DDDAD7; --line2: #827D85;
+  --accent: #60439F; --accentink: #FFFFFF; --tint: #EDE7F7; --leaf: #A28ACD; --side: #29282B; --side2: #3D3944; --sideink: #DEDBE1;
+  --copper: #C9762F; --coppertint: #FCEBDB; --coppertext: #8A4A17; --chart: #60439F; --chart2: #C9762F;
+  --ok: #218345; --warn: #855300; --warntint: #FDF1D6; --err: #B42318; --errtint: #FDE9E6; color-scheme: light;
+  --shadow: 0 1px 2px rgb(30 28 34 / .05), 0 10px 28px -16px rgb(30 28 34 / .22);
 }
 @media (prefers-color-scheme: dark) { :root:not([data-theme=light]) { 
-  --bg: #0C1410; --surface: #15201A; --sunken: #1C2A22; --ink: #E7F0EA; --dim: #9DB0A4; --line: #26372D; --line2: #6A8073;
-  --accent: #62C894; --accentink: #08150E; --tint: #173A29; --leaf: #3FB871; --side: #08100C; --side2: #16301F; --sideink: #B4CCBE;
-  --copper: #D08440; --coppertint: #3A2918; --coppertext: #F0B98C; --chart: #4FA37A; --chart2: #D08440;
-  --ok: #62C894; --warn: #E8B658; --warntint: #362A12; --err: #F48E84; --errtint: #3E1F1C; color-scheme: dark;
+  --bg: #181719; --surface: #242326; --sunken: #302E32; --ink: #F3F0F4; --dim: #BBB6C0; --line: #413D44; --line2: #817B85;
+  --accent: #C1ACF1; --accentink: #241A36; --tint: #3A304B; --leaf: #A28ACD; --side: #211F22; --side2: #39343E; --sideink: #D5D0D9;
+  --copper: #D08440; --coppertint: #3A2918; --coppertext: #F0B98C; --chart: #C1ACF1; --chart2: #D08440;
+  --ok: #71CE96; --warn: #E8B658; --warntint: #362A12; --err: #F48E84; --errtint: #3E1F1C; color-scheme: dark;
   --shadow: 0 1px 2px rgb(0 0 0 / .3), 0 10px 28px -14px rgb(0 0 0 / .6);
  } }
 :root[data-theme=dark] { 
-  --bg: #0C1410; --surface: #15201A; --sunken: #1C2A22; --ink: #E7F0EA; --dim: #9DB0A4; --line: #26372D; --line2: #6A8073;
-  --accent: #62C894; --accentink: #08150E; --tint: #173A29; --leaf: #3FB871; --side: #08100C; --side2: #16301F; --sideink: #B4CCBE;
-  --copper: #D08440; --coppertint: #3A2918; --coppertext: #F0B98C; --chart: #4FA37A; --chart2: #D08440;
-  --ok: #62C894; --warn: #E8B658; --warntint: #362A12; --err: #F48E84; --errtint: #3E1F1C; color-scheme: dark;
+  --bg: #181719; --surface: #242326; --sunken: #302E32; --ink: #F3F0F4; --dim: #BBB6C0; --line: #413D44; --line2: #817B85;
+  --accent: #C1ACF1; --accentink: #241A36; --tint: #3A304B; --leaf: #A28ACD; --side: #211F22; --side2: #39343E; --sideink: #D5D0D9;
+  --copper: #D08440; --coppertint: #3A2918; --coppertext: #F0B98C; --chart: #C1ACF1; --chart2: #D08440;
+  --ok: #71CE96; --warn: #E8B658; --warntint: #362A12; --err: #F48E84; --errtint: #3E1F1C; color-scheme: dark;
   --shadow: 0 1px 2px rgb(0 0 0 / .3), 0 10px 28px -14px rgb(0 0 0 / .6);
  }
 
@@ -52,16 +52,16 @@
   ::selection { background: var(--tint) }
   dialog { @apply m-auto bg-surface text-ink border border-line rounded-lg p-0 shadow-pop }
   dialog[open] { animation: rise .18s ease-out }
-  dialog::backdrop { background: rgb(6 20 13 / .55); backdrop-filter: blur(2px) }
+  dialog::backdrop { background: rgb(26 24 30 / .55); backdrop-filter: blur(2px) }
   @media (forced-colors: active) { .switch, input { appearance: auto } }
   @media (prefers-reduced-motion: reduce) { *, ::before, ::after { animation-duration: .01ms !important; transition-duration: .01ms !important } }
 }
 @layer components {
-  .btn { @apply inline-flex items-center justify-center gap-2 min-h-9 px-4 rounded border border-line bg-surface text-ink font-semibold no-underline whitespace-nowrap shadow-[0_1px_1px_rgb(13_44_31/.06)]; transition: background .15s, border-color .15s, transform .1s, box-shadow .15s }
+  .btn { @apply inline-flex items-center justify-center gap-2 min-h-9 px-4 rounded border border-line bg-surface text-ink font-semibold no-underline whitespace-nowrap shadow-[0_1px_1px_rgb(30_28_34/.06)]; transition: background .15s, border-color .15s, transform .1s, box-shadow .15s }
   .btn:hover { @apply border-line2 }
   .btn:active { transform: translateY(1px) }
   .btn:disabled { @apply opacity-50 cursor-not-allowed; transform: none }
-  .btn-primary { @apply bg-accent text-accentink border-accent; box-shadow: 0 6px 16px -8px var(--accent) }
+  .btn-primary { @apply bg-accent text-accentink border-accent; box-shadow: none }
   .btn-primary:hover { @apply border-accent; filter: brightness(1.09) }
   .btn-danger { @apply text-err border-err/40 }
   .btn-danger:hover { @apply bg-errtint border-err }
@@ -74,7 +74,7 @@
   .input::placeholder { color: var(--dim) }
   .input:disabled { @apply bg-sunken text-dim }
   textarea.input { @apply font-mono text-[.92rem] leading-relaxed }
-  .panel { @apply bg-surface border border-line rounded-lg shadow-card }
+  .panel { @apply bg-surface border border-line rounded-lg }
   .tbl { @apply w-full border-collapse text-left }
   .tbl th { @apply font-semibold text-dim text-[.88rem] px-4 py-2.5 bg-sunken border-b border-line whitespace-nowrap align-bottom }
   .tbl td { @apply px-4 py-2.5 border-b border-line align-top }

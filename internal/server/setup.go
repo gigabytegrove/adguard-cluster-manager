@@ -306,6 +306,9 @@ func (a *App) enrollHandler() http.Handler {
 }
 
 func (a *App) enroll(ctx context.Context, q enrollAsk) (*enrollReply, error) {
+	if !agh.AtLeast(q.Version, autoVIPVersion) {
+		return nil, errors.New("update the joining node to version " + autoVIPVersion + " or newer before enrolling")
+	}
 	if q.Node == nil || !strings.HasPrefix(q.Node.ID, "node_") || len(q.Node.ID) != 21 {
 		return nil, errors.New("the node identifier is missing")
 	}

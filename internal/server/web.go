@@ -1055,6 +1055,9 @@ func (a *App) apiRoutes(public func(string, handler), need func(string, string, 
 				nodes[k] = &x
 			}
 		})
+		if v.AutoMembers && !a.autoVIPReady() {
+			return nil, fail(409, "Update all cluster nodes before enabling automatic virtual address membership.")
+		}
 		if err = vip.Validate(&v, nodes); err != nil {
 			return nil, err
 		}

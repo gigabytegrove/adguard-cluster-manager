@@ -19,6 +19,7 @@ import (
 	"slices"
 	"sort"
 	"strings"
+	"time"
 
 	"github.com/gigabytegrove/adguard-cluster-manager/internal/brand"
 	"github.com/gigabytegrove/adguard-cluster-manager/internal/model"
@@ -158,10 +159,11 @@ func (k *Keepalived) Render(in Input) string {
 	var b strings.Builder
 	w := func(f string, a ...any) { fmt.Fprintf(&b, f+"\n", a...) }
 	mine := 0
+	now := time.Now().UnixMilli()
 	check, rise, fall := 60, 1, 1
 	slices.SortFunc(in.VIPs, func(a, b model.VIP) int { return strings.Compare(a.ID, b.ID) })
 	for _, v := range in.VIPs {
-		if v.Enabled && slices.ContainsFunc(v.Members, func(m model.VIPMember) bool { return m.Node == in.Node }) {
+		if v.Enabled && slices.ContainsFunc(v.Members, func(m model.VIPMember) bool { return m.Node == in.Node && m.ActivateAfter <= now }) {
 			mine++
 			check = min(check, v.CheckSeconds)
 			rise, fall = max(rise, v.Rise), max(fall, v.Fall)
@@ -185,7 +187,7 @@ func (k *Keepalived) Render(in Input) string {
 	w("track_file maintenance {\n  file \"%s\"\n  weight -254\n  init_file 0\n}", k.file("maintenance"))
 	for _, v := range in.VIPs {
 		i := slices.IndexFunc(v.Members, func(m model.VIPMember) bool { return m.Node == in.Node })
-		if !v.Enabled || i < 0 {
+		if !v.Enabled || i < 0 || v.Members[i].ActivateAfter > now {
 			continue
 		}
 		m := v.Members[i]

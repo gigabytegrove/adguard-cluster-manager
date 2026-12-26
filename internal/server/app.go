@@ -447,7 +447,7 @@ func (a *App) onApplied(x appliedCmd) {
 	case strings.HasPrefix(op, "override.") || strings.HasPrefix(op, "pending."):
 		a.rec.kick()
 		a.hub.send("config", nil)
-	case strings.HasPrefix(op, "node.") || op == "vip.put" || op == "vip.delete" || op == "cluster.recover":
+	case strings.HasPrefix(op, "node.") || strings.HasPrefix(op, "vip.") || op == "cluster.recover":
 		a.mux.DropConns(a.authorizePeer)
 		a.kickVIP()
 		a.rec.kick()

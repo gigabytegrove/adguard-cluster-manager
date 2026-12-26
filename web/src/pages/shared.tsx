@@ -41,10 +41,10 @@ export function FlowMap({ cluster, nodes, vips, rate }: { cluster: Any; nodes: A
   const tag = (v: Any) => <><span class="font-mono font-bold text-[1.02rem]">{v.vip.address.split('/')[0]}</span><span class="block text-[.86rem]">{!v.vip.enabled ? 'switched off' : v.owners.length ? v.vip.name : 'nobody holds it'}</span></>
   return <section class="panel mb-6 overflow-hidden" aria-label="Cluster map">
     <div class="flex flex-wrap items-center justify-between gap-3 px-5 py-3.5 border-b border-line">
-      <div class="flex items-center gap-3"><span class={'relative size-3 rounded-full pulse ' + (cluster.writable ? 'bg-leaf text-leaf' : 'bg-err text-err')} /><div>
+      <div class="flex items-center gap-3"><span class={'relative size-3 rounded-full pulse ' + (cluster.writable ? 'bg-ok text-ok' : 'bg-err text-err')} /><div>
         <h2>{!cluster.writable ? 'No majority. Changes are paused, DNS continues' : nodes.every(n => nodeHealth(n)[0] === 'ok') ? 'Everything is running' : 'Running, with something to look at'}</h2>
         <p class="hint">{cluster.votersOnline} of {cluster.voters} voters online, {cluster.quorum} needed. {cluster.writable && (spare > 0 ? `${spare === 1 ? 'One more' : spare + ' more'} can fail without stopping changes.` : cluster.voters === 1 ? 'With one voter there is no automatic takeover.' : 'If one more fails, changes pause.')}</p></div></div>
-      <div class="flex gap-1" role="img" aria-label={`${cluster.votersOnline} of ${cluster.voters} voters online`}>{nodes.filter(n => n.role === 'voter').map(n => <span key={n.id} title={n.name} class={'h-6 w-2.5 rounded-sm ' + (n.online ? 'bg-leaf' : 'bg-err')} />)}</div>
+      <div class="flex gap-1" role="img" aria-label={`${cluster.votersOnline} of ${cluster.voters} voters online`}>{nodes.filter(n => n.role === 'voter').map(n => <span key={n.id} title={n.name} class={'h-6 w-2.5 rounded-sm ' + (n.online ? 'bg-ok' : 'bg-err')} />)}</div>
     </div>
     <div class="p-5 bg-sunken/60"><div ref={box}>{w > 0 && (wide ? <div class="relative" style={`height:${H}px`}>
       <svg width={w} height={H} class="absolute inset-0" aria-hidden="true">
