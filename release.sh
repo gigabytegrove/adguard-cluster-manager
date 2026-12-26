@@ -10,7 +10,8 @@ OUT=release/$VERSION; N=adguard-cluster-manager
 rm -rf "$OUT" build; mkdir -p "$OUT" build
 (cd web && npm ci --no-audit --no-fund && npm run check && npm run build)
 python3 tools/notices.py
-go vet ./... && go test ./...
+go vet ./...
+go test ./...
 ./build.sh all
 declare -A DEB=([amd64]=amd64 [arm64]=arm64 [armv7]=armhf [armv6]=armhf [armv5]=armel) RPM=([amd64]=x86_64 [arm64]=aarch64 [armv7]=armv7hl [armv6]=armv6hl [armv5]=armv5tel)
 for a in amd64 arm64 armv7 armv6 armv5; do

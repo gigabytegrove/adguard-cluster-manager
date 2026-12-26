@@ -176,7 +176,7 @@ func catalogView() any {
   filterCatalog.Loading = true
   go refreshCatalog()
  }
- return M{"entries":slices.Clone(filterCatalog.Entries),"loading":filterCatalog.Loading,"source":filterCatalog.Source,"error":filterCatalog.Error}
+ return map[string]any{"entries":slices.Clone(filterCatalog.Entries),"loading":filterCatalog.Loading,"source":filterCatalog.Source,"error":filterCatalog.Error}
 }
 
 func refreshCatalog() {

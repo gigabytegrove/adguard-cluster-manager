@@ -7,7 +7,6 @@ import (
 	"sort"
 	"time"
 
-	"github.com/gigabytegrove/adguard-cluster-manager/internal/dnsprobe"
 	"github.com/gigabytegrove/adguard-cluster-manager/internal/model"
 	"github.com/gigabytegrove/adguard-cluster-manager/internal/store"
 )
