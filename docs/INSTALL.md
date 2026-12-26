@@ -5,18 +5,25 @@
 - Use at least two machines, and three if configuration changes should survive a failure. One machine works too.
 - Give each machine a fixed address, or reserve it in your router.
 - Allow these ports: 53 TCP and UDP for DNS, 8443 TCP for the web interface, 8444 TCP between nodes, 5353 UDP for discovery. Virtual addresses also need IP protocol 112 (VRRP) between the nodes.
-- Have about 600 MB of free disk space. 1 GB of memory is comfortable; use small lists with less.
+- Have about 600 MB of free disk space. 1 GB of memory is a starting point; larger filters and query retention may need more.
+- Download a published prebuilt release. No Git checkout, Docker installation, or compilation is required on deployment nodes.
 - Linux needs systemd and either `apt` or `dnf`.
 
 ## Linux
 
 ```sh
-curl -fsSL https://github.com/gigabytegrove/adguard-cluster-manager/releases/latest/download/install.sh | sudo sh
+(
+  set -e
+  installer=$(mktemp)
+  trap 'rm -f "$installer"' EXIT
+  curl -fsSL https://github.com/gigabytegrove/adguard-cluster-manager/releases/latest/download/install.sh -o "$installer"
+  sudo sh "$installer"
+)
 ```
 
-The script picks the package for your system and processor, checks its SHA-256 checksum, installs it and starts setup in the terminal. The log is `/var/log/adguard-cluster-manager-install.log`.
+The script selects the appropriate package for your system and processor, verifies its SHA-256 checksum, installs it and starts setup in an interactive terminal. If the download fails, the shell exits without running the installer. If setup has not started, run `sudo agcm setup`. The log is `/var/log/adguard-cluster-manager-install.log`.
 
-By hand: download the `.deb` or `.rpm`, run `sudo apt install ./file.deb` or `sudo dnf install ./file.rpm`, then `sudo agcm setup`. On other systemd distributions, unpack the `.tar.gz` and run `sudo ./install.sh` in it. You then need Unbound, and Keepalived for virtual addresses, from your distribution.
+By hand: download the matching `.deb` or `.rpm` and `SHA256SUMS` from the same [published release](https://github.com/gigabytegrove/adguard-cluster-manager/releases/latest). Verify the package against its checksum before running `sudo apt install ./file.deb` or `sudo dnf install ./file.rpm`, then `sudo agcm setup`. On other systemd distributions, unpack the `.tar.gz` and run `sudo ./install.sh` in it. You then need Unbound, and Keepalived for virtual addresses, from your distribution.
 
 ## Windows
 
@@ -28,7 +35,7 @@ On Windows Server, stop the DNS Server role first. Internet Connection Sharing a
 
 ## Setup
 
-Use the terminal (`sudo agcm setup`) or the page at `https://<machine>:8443`. The browser warns about the certificate because the machine created it itself; [use your own](SECURITY.md#certificates) to avoid that. Setup:
+Use the terminal (`sudo agcm setup`) or the page at `https://<machine>:8443`; the local code is printed by `sudo agcm setup-code`. The browser warns about the certificate because the machine created it itself; [use your own](SECURITY.md#certificates) to avoid that. Setup:
 
 1. checks the system, ports, memory and disk space;
 2. installs Unbound on `127.0.0.1:5335`, from your distribution on Linux and from NLnet Labs on Windows;
@@ -55,4 +62,6 @@ sudo agcm setup --unattended --join-file token --free-port-53      # on the next
 
 ## Then
 
-Add [virtual addresses](CLUSTER.md#virtual-addresses) if your nodes run Linux, and have your DHCP server hand out the cluster's DNS addresses. Do not add another provider's DNS server as a "backup": devices use it at any time, not only when yours fail, and then nothing is filtered.
+For the first node choose to create a cluster. For additional nodes generate a one-time token on **Nodes → Add node** within the existing cluster and select join during setup. Install the same stable release on every node.
+
+Add [virtual addresses](CLUSTER.md#virtual-addresses) if your nodes run Linux. Verify unique ownership, DNS over UDP and TCP, and failover before handing the service addresses out through DHCP. Do not add another provider's DNS server as a "backup": devices use it at any time, not only when yours fail, and then nothing is filtered.
