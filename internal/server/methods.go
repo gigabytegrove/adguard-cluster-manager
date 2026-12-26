@@ -259,8 +259,25 @@ func (a *App) lookup(ctx context.Context, q LookupRequest) (dnsprobe.Result, err
 	case "", "adguard":
 		to = a.Cfg.AGH.DNSAddr
 	case "resolver":
+		if !a.Cfg.Resolver.Managed {
+			return dnsprobe.Result{}, errors.New("this node has no managed resolver")
+		}
 		to = a.Cfg.Resolver.Addr
-	default: // only configured addresses, so this cannot be used to scan the network
+	// Explicitly selected, fixed public endpoints for comparison. Never
+	// accept an arbitrary diagnostic address or change configured upstreams.
+	case "probe-cloudflare":
+		to = "1.1.1.1"
+	case "probe-google":
+		to = "8.8.8.8"
+	case "probe-quad9":
+		to = "9.9.9.9"
+	case "probe-quad9-unfiltered":
+		to = "9.9.9.10"
+	case "probe-adguard":
+		to = "94.140.14.14"
+	case "probe-adguard-unfiltered":
+		to = "94.140.14.140"
+	default: // only configured virtual addresses, so this cannot be used to scan the network
 		a.read(func(s *model.State) {
 			if v := s.VIPs[q.Target]; v != nil {
 				if p, err := netip.ParsePrefix(v.Address); err == nil {

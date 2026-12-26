@@ -92,7 +92,7 @@ Requests that collect data from all nodes return `items` and `missing`, or one e
 | `DELETE /vips/{id}` | admin |  |
 | `POST /vips/{id}/failover` | operator | Move to `node` |
 | `POST /diagnostics/run` | operator | All checks on all nodes |
-| `POST /diagnostics/lookup` | operator | `name`, `type`, `net`, `target`, `node`, `dnssec` |
+| `POST /diagnostics/lookup` | operator | `name`, `type`, `net`, `target`, `node`, `dnssec`; targets: `adguard`, `resolver`, configured VIP ID, or fixed `probe-cloudflare`, `probe-google`, `probe-quad9`, `probe-quad9-unfiltered`, `probe-adguard`, `probe-adguard-unfiltered` (explicit public DNS comparison; no arbitrary addresses) |
 | `GET /diagnostics/bundle` | admin | Archive without secrets |
 | `GET /backups` | admin | On this node |
 | `POST /backups` | admin | `passphrase` encrypts and adds secrets; `history` |

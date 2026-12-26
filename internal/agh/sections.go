@@ -220,6 +220,19 @@ func normUp(v *Upstreams) error {
 	return nil
 }
 
+// Cluster policy must not depend on the operating system's implicit PTR
+// resolver: it may point back at AdGuard Home or be absent on a new node.
+// Keep explicit private upstreams intact and never substitute a public DNS.
+func normPortableUp(v *Upstreams) error {
+	if err := normUp(v); err != nil {
+		return err
+	}
+	if len(v.LocalPTR) == 0 {
+		v.PrivatePTR = false
+	}
+	return nil
+}
+
 func normPolicy(v *DNSPolicy) error {
 	v.RateWhitelist = sorted(v.RateWhitelist)
 	if v.BlockingMode != "custom_ip" {
@@ -707,7 +720,7 @@ func ok[T any](*T) error { return nil }
 
 // Sections lists everything that is synchronized, in the order it is applied.
 var Sections = []Section{
-	{"upstreams", "Upstream servers", readNorm(getDNS[Upstreams], normUp), dnsApply, norm(normUp)},
+	{"upstreams", "Upstream servers", readNorm(getDNS[Upstreams], normUp), dnsApply, norm(normPortableUp)},
 	{"dns", "DNS policy", readNorm(getDNS[DNSPolicy], normPolicy), dnsApply, norm(normPolicy)},
 	{"cache", "DNS cache", readNorm(getDNS[Cache], normCache), dnsApply, norm(normCache)},
 	{"access", "Access control", readNorm(func(ctx context.Context, c *Client) (v Access, err error) {

@@ -649,7 +649,11 @@ func (a *App) createCluster(ctx context.Context, q SetupRequest, local map[strin
 		var u agh.Upstreams
 		_ = json.Unmarshal(local["upstreams"], &u)
 		u.Upstream, u.Bootstrap, u.Fallback = []string{a.Cfg.Resolver.Addr}, []string{a.Cfg.Resolver.Addr}, []string{}
-		sections["upstreams"] = agh.Canon(u)
+		if v, err := normalizeSection("upstreams", agh.Canon(u)); err == nil {
+			sections["upstreams"] = v
+		} else {
+			return err
+		}
 	}
 	if q.AGH == "fresh" {
 		l := []agh.List{}

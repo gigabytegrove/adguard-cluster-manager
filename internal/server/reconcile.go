@@ -179,6 +179,17 @@ func (r *reconciler) once(ctx context.Context) error {
 	if !present || target == 0 {
 		return nil
 	}
+	// Pre-1.0.1 clusters may have stored private PTR enabled without an
+	// explicit upstream. Apply the same portable policy used for new saves,
+	// including per-node overrides, instead of inheriting the OS resolver.
+	if raw := want["upstreams"]; raw != nil {
+		var u agh.Upstreams
+		if json.Unmarshal(raw, &u) == nil && u.PrivatePTR {
+			if v, err := normalizeSection("upstreams", raw); err == nil {
+				want["upstreams"] = v
+			}
+		}
+	}
 	c := a.client()
 	cur, err := agh.ReadAll(ctx, c)
 	if err != nil {

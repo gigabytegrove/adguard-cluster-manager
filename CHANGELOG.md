@@ -10,6 +10,10 @@
 - Configure per-client upstream cache size and enablement in client policies.
 - Repeated DNS checks for 10, 30, or 120 rounds from selected nodes, with response counts, DNS errors, latency summaries and cancellation.
 
+- Portable private reverse DNS: implicit OS-resolver fallback is disabled when no private upstream is supplied, preventing failed node enrollment. Explicit private upstreams are unchanged.
+- Managed Unbound and direct AdGuard Home provider presets for Cloudflare, Google, Quad9 and AdGuard DNS, with verified IPv4/IPv6 addresses and supported encrypted transports. Preserve custom domain routes and require explicit saves.
+- Compare ordinary-DNS latency and answer reliability for existing local DNS paths and fixed public endpoints from selected nodes without changing DNS configuration.
+
 ## 1.0.0
 
 - Neutral graphite and violet interface; green reserved for health indicators.
