@@ -31,12 +31,20 @@ def answer(data):
             data[12:end] + b'\xc0\x0c' + struct.pack('!HHIH',1,1,1,4) +
             socket.inet_aton('127.0.0.53'))
 
+# Linux IP_PKTINFO preserves the destination address of a datagram received
+# by a wildcard socket. Otherwise sendto() picks the fixed interface address
+# rather than the floating VIP, and DNS clients discard the reply.
+IP_PKTINFO = getattr(socket, 'IP_PKTINFO', 8)
+PKTINFO = struct.Struct('=I4s4s')
+
 class UDP(socketserver.BaseRequestHandler):
     def handle(self):
-        data, sock = self.request
+        data, sock, destination = self.request
         reply = answer(data)
         if reply:
-            sock.sendto(reply,self.client_address)
+            info = PKTINFO.pack(0, destination, b'\0'*4)
+            sock.sendmsg([reply], [(socket.IPPROTO_IP, IP_PKTINFO, info)],
+                         0, self.client_address)
 
 class TCP(socketserver.StreamRequestHandler):
     def handle(self):
@@ -49,6 +57,21 @@ class TCP(socketserver.StreamRequestHandler):
 
 class UDPS(socketserver.ThreadingUDPServer):
     allow_reuse_address = True
+
+    def server_bind(self):
+        self.socket.setsockopt(socket.IPPROTO_IP, IP_PKTINFO, 1)
+        super().server_bind()
+
+    def get_request(self):
+        data, ancillary, flags, client = self.socket.recvmsg(
+            self.max_packet_size, socket.CMSG_SPACE(PKTINFO.size))
+        if flags & (socket.MSG_TRUNC | socket.MSG_CTRUNC):
+            raise OSError('truncated DNS datagram or packet metadata')
+        for level, kind, value in ancillary:
+            if level == socket.IPPROTO_IP and kind == IP_PKTINFO:
+                _, _, destination = PKTINFO.unpack(value[:PKTINFO.size])
+                return (data, self.socket, destination), client
+        raise OSError('missing IPv4 destination metadata')
 class TCPS(socketserver.ThreadingTCPServer):
     allow_reuse_address = True
 
@@ -96,8 +119,15 @@ def clients():
     for v in VIPS:
         client='smart' if v.startswith('172.') else 'lan'
         for transport in ['+notcp','+tcp']:
-            r=ns(client,'dig',transport,'+short','+time=2','+tries=1','@'+v,'check.agcm-health.internal','A')
-            assert r.strip()=='127.0.0.53',(client,v,transport,r)
+            deadline=time.monotonic()+8
+            while True:
+                r=run('ip','netns','exec',client,'dig',transport,'+short',
+                      '+time=2','+tries=1','@'+v,'check.agcm-health.internal','A',check=False)
+                if r.strip()=='127.0.0.53':
+                    break
+                if time.monotonic()>=deadline:
+                    raise RuntimeError(f'DNS failed: {client} {v} {transport}: {r!r}')
+                time.sleep(.3)
 
 if os.getenv('AGCM_TEST')!='disposable':
     raise SystemExit('disposable test only')
@@ -139,6 +169,7 @@ try:
         keep[n]=start(n,'keepalived','--dont-fork','--vrrp','--log-console','--use-file='+str(config),'--pid='+str(work/'keepalived.pid'),'--vrrp_pid='+str(work/'vrrp.pid'))
         processes.append(keep[n])
     first=wait_owners({v:("a" if i%2==0 else "b") for i,v in enumerate(VIPS)})
+    print('Initial VIP ownership:',first,flush=True)
     clients()
     print('PASS: four independent VIPs, actual Keepalived, UDP and TCP DNS',first,flush=True)
     assert not ns('smart','ip','route','show','default')
