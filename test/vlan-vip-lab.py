@@ -129,6 +129,27 @@ def clients():
                     raise RuntimeError(f'DNS failed: {client} {v} {transport}: {r!r}')
                 time.sleep(.3)
 
+
+def cluster_dns():
+    for node in NODES:
+        for vip in VIPS:
+            for transport in ("+notcp", "+tcp"):
+                result = ns(
+                    node, "dig", transport, "+short",
+                    "+time=2", "+tries=1",
+                    "@" + vip,
+                    "check.agcm-health.internal", "A",
+                )
+                assert result.strip() == "127.0.0.53", (
+                    node, vip, transport, result
+                )
+
+    print(
+        "PASS: all three protected nodes resolve all four "
+        "VIPs over UDP and TCP",
+        flush=True,
+    )
+
 if os.getenv('AGCM_TEST')!='disposable':
     raise SystemExit('disposable test only')
 assert {l['ifname'] for l in json.loads(ip('-j','link','show'))}=={'lo'}
@@ -156,6 +177,79 @@ try:
             ns(n,'ip','link','set','agcm30','up')
             ns(n,'ip','addr','add',f'172.20.1.{11+i}/16','dev','agcm30')
         assert not ns(n,'ip','route','show','default')
+
+    # Install the actual managed firewall on every cluster
+    # member. Journals must be isolated because network
+    # namespaces otherwise share the container filesystem.
+    key = "net_1234567890abcdef"
+    links = {
+        n: dict(
+            interface="agcm30",
+            address=f"172.20.1.{11+i}",
+            parent="ens18",
+            mode="static",
+        )
+        for i, n in enumerate(NODES)
+    }
+
+    for n in NODES:
+        journal_dir = ROOT / n / "links"
+        journal_dir.mkdir(parents=True, exist_ok=True)
+
+        # The fixture initially creates the tagged link.
+        # Remove it before handing ownership to AGCM.
+        ns(n, "ip", "link", "delete", "agcm30")
+
+        state = {
+            key: dict(
+                cidr="172.20.0.0/16",
+                vlan=30,
+                links=links,
+            )
+        }
+
+        script = Path("/tmp/network.py").read_text()
+        assert "/run/agcm-links" in script
+        script = script.replace(
+            "/run/agcm-links", str(journal_dir)
+        )
+
+        result = subprocess.run(
+            [
+                "ip", "netns", "exec", n,
+                "python3", "-I", "-c", script, n,
+            ],
+            input=json.dumps(state),
+            text=True,
+            capture_output=True,
+            timeout=30,
+        )
+
+        if result.returncode:
+            raise RuntimeError(
+                f"{n} firewall setup failed: "
+                f"{result.stdout} {result.stderr}"
+            )
+
+        policy = ns(
+            n, "nft", "list", "table", "inet",
+            "agcm_1234567890abcdef"
+        )
+
+        for protocol in ("udp", "tcp"):
+            assert (
+                f"ct state established {protocol} sport 53"
+                in policy
+            ), (n, protocol, policy)
+
+        assert 'iifname "agcm30" drop' in policy
+        assert 'oifname "agcm30" drop' in policy
+
+        print(
+            f"PASS: actual AGCM managed firewall on {n}",
+            flush=True,
+        )
+
     for n in NODES:
         work=ROOT/n
         (work/'vrrp').mkdir(parents=True)
@@ -171,6 +265,7 @@ try:
     first=wait_owners({v:("a" if i%2==0 else "b") for i,v in enumerate(VIPS)})
     print('Initial VIP ownership:',first,flush=True)
     clients()
+    cluster_dns()
     print('PASS: four independent VIPs, actual Keepalived, UDP and TCP DNS',first,flush=True)
     assert not ns('smart','ip','route','show','default')
     assert not ns('lan','ip','route','show','default')
@@ -184,6 +279,7 @@ try:
     print('PASS: VLAN failure did not move management VIPs',after,flush=True)
     ns(victim,'ip','link','set','agcm30','up')
     wait_owners({v:first[v][0] for v in VIPS})
+    cluster_dns()
     # DNS process failure on one owner must transfer its VIPs.
     victim=after['192.0.2.2'][0]
     dns[victim].terminate()
@@ -197,6 +293,7 @@ try:
     else:
         raise RuntimeError(f'DNS failover did not converge: {last}')
     clients()
+    cluster_dns()
     print('PASS: DNS failure transferred service addresses',last,flush=True)
 finally:
     for p in processes:

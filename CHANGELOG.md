@@ -1,5 +1,15 @@
 # Changelog
 
+## 1.1.1
+
+- Fix established UDP and TCP DNS replies on managed VLANs.
+- Automatically migrate existing managed firewall policies.
+- Preserve VLAN isolation, DHCP, VRRP and subnet-local ICMP.
+- Add packet-level DNS regression and combined firewall/VIP tests.
+- Derive the dockeradm release version from VERSION.
+- Separate release publication from stable promotion.
+
+
 ## 1.1.0 (candidate)
 
 - Independent replicated DNS policies, with backwards-compatible Default configuration, history, and overrides.

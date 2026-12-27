@@ -5,7 +5,7 @@ set -Eeuo pipefail
 umask 077
 ROOT=/root/builds/adguard-cluster-manager
 REPO=gigabytegrove/adguard-cluster-manager
-VERSION=1.0.7
+VERSION="$(cat "$(git rev-parse --show-toplevel)/VERSION")"
 TAG=v$VERSION
 BUILDER=agcm-release-builder:go1.27.5
 SOURCE="$(git rev-parse --show-toplevel)"
@@ -68,14 +68,15 @@ IMAGE="agcm-local:$VERSION-$STAMP"
 docker build --platform linux/amd64 --build-arg ARCH=amd64 --build-arg REVISION="$REVISION" \
   -f "$OUT/context/docker/Dockerfile" -t "$IMAGE" "$OUT/context"
 docker run --rm --entrypoint /usr/bin/adguard-cluster-manager "$IMAGE" --version
-docker run --rm --network none --cap-add NET_ADMIN --cap-add NET_RAW \
-  -e AGCM_TEST=disposable \
+docker run --rm --network none --cap-add NET_ADMIN --cap-add NET_RAW --cap-add SYS_ADMIN \
+  --security-opt apparmor=unconfined -e AGCM_TEST=disposable \
   --mount "type=bind,src=$SOURCE/internal/server/service_network.py,dst=/tmp/network.py,readonly" \
   --mount "type=bind,src=$SOURCE/docker/vlan-test.py,dst=/tmp/vlan-test.py,readonly" \
   --entrypoint python3 "$IMAGE" /tmp/vlan-test.py
 IMAGE="$IMAGE" bash "$SOURCE/docker/smoke.sh"
 docker run --rm --network none --cap-add NET_ADMIN --cap-add NET_RAW --cap-add SYS_ADMIN \
   --security-opt apparmor=unconfined -e AGCM_TEST=disposable \
+  --mount "type=bind,src=$SOURCE/internal/server/service_network.py,dst=/tmp/network.py,readonly" \
   --mount "type=bind,src=$OUT/fixtures,dst=/fixtures,readonly" \
   --mount "type=bind,src=$SOURCE/test/vlan-vip-lab.py,dst=/tmp/vlan-vip-lab.py,readonly" \
   --entrypoint python3 "$IMAGE" /tmp/vlan-vip-lab.py
@@ -87,7 +88,7 @@ docker save "$IMAGE" | gzip -n > "$OUT/native/adguard-cluster-manager-$VERSION-d
   find . -maxdepth 1 -type f ! -name SHA256SUMS -printf '%f\n' | LC_ALL=C sort | xargs -r sha256sum > SHA256SUMS
   sha256sum -c SHA256SUMS
 )
-# Make the existing updater discover a normal stable GitHub release.
+# Publish a candidate without automatically promoting it.
 git -C "$SOURCE" tag "$TAG" "$REVISION"
 git -C "$SOURCE" push origin "refs/tags/$TAG"
 [[ "$(git ls-remote --tags origin "refs/tags/$TAG" | cut -f1)" == "$REVISION" ]]
@@ -97,10 +98,10 @@ gh release create "$TAG" -R "$REPO" --draft --verify-tag --title "$TAG" \
 gh release download "$TAG" -R "$REPO" --dir "$OUT/verified"
 cmp "$OUT/native/SHA256SUMS" "$OUT/verified/SHA256SUMS"
 (cd "$OUT/verified" && sha256sum -c SHA256SUMS)
-gh release edit "$TAG" -R "$REPO" --draft=false --prerelease=false --latest
+gh release edit "$TAG" -R "$REPO" --draft=false --prerelease=true --latest=false
 gh release view "$TAG" -R "$REPO" --json tagName,isDraft,isPrerelease,url
-[[ "$(gh release view -R "$REPO" --json tagName --jq .tagName)" == "$TAG" ]]
-echo "SUCCESS: $TAG is public and latest; native updater assets are available."
+[[ "$(gh release view "$TAG" -R "$REPO" --json isPrerelease --jq .isPrerelease)" == "true" ]]
+echo "SUCCESS: $TAG is published as a qualified prerelease; stable promotion remains pending."
 echo "Revision: $REVISION"
 echo "Artifacts: $OUT/native"
 echo "Log: $LOG"
