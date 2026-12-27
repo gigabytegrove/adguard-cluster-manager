@@ -37,7 +37,7 @@ func(a *App)serviceNetworks()(out map[string]model.ServiceNetwork){
  return
 }
 func(a *App)networkReady()(ok bool){
- a.read(func(s *model.State){ok=len(s.Nodes)>0;for _,n:=range s.Nodes{if !agh.AtLeast(n.Version,"1.0.5"){ok=false}}})
+ a.read(func(s *model.State){ok=len(s.Nodes)>0;for _,n:=range s.Nodes{if !agh.AtLeast(n.Version,"1.0.6"){ok=false}}})
  return
 }
 // serviceAddressReady checks the assigned address, prefix and interface, not
@@ -47,7 +47,11 @@ func serviceAddressReady(n model.ServiceNetwork,node string,addrs []platform.Ifa
  if !ok || !n.Enabled {return fmt.Errorf("%s: service network is disabled or node is not assigned",n.Name)}
  for _,i:=range addrs {
   p,err:=netip.ParsePrefix(i.Prefix)
-  if err==nil&&i.Up&&i.Interface==b.Interface&&i.Address==b.Address&&p.Masked().String()==n.CIDR{return nil}
+  if err==nil&&i.Up&&i.Interface==b.Interface&&i.Address==b.Address&&p.Masked().String()==n.CIDR{
+   if i.Kind=="vlan"&&n.VLAN!=0&&i.VLAN!=n.VLAN{return fmt.Errorf("%s: %s carries VLAN %d, requested VLAN %d",n.Name,i.Interface,i.VLAN,n.VLAN)}
+   if b.Mode=="attached"&&i.Kind=="vlan"&&i.Parent!=""&&i.Parent!=b.Parent{return fmt.Errorf("%s: %s is attached to %s, not %s",n.Name,i.Interface,i.Parent,b.Parent)}
+   return nil
+  }
  }
  return fmt.Errorf("%s: waiting for %s on %s with prefix %s",n.Name,b.Address,b.Interface,n.CIDR)
 }
@@ -87,10 +91,10 @@ func(a *App)checkService(ctx context.Context,q serviceCheckRequest)serviceCheck{
  if !ok{return fail(errors.New("service network not yet replicated"))}
  node:=a.Cfg.NodeID
  b:=n.Links[node]
- if err:=serviceAddressReady(n,node,platform.Addresses());err!=nil{return fail(err)}
- if b.Mode!="existing" {
-  vipState.Lock(); issue:=vipState.networkErrors[n.ID];vipState.Unlock()
-  if issue!=""{return fail(errors.New(issue))}
+ if err:=serviceAddressReady(n,node,platform.DescribeInterfaces(ctx,platform.Addresses()));err!=nil{return fail(err)}
+ vipState.Lock(); issue:=vipState.networkErrors[n.ID];vipState.Unlock()
+ if issue!=""{return fail(errors.New(issue))}
+ if b.Mode!="existing"&&b.Mode!="attached" {
   // A matching IP alone does not establish that the managed isolation rules were installed.
   if _,err:=platform.Run(ctx,"nft","list","table","inet","agcm_"+n.ID[4:]);err!=nil{return fail(fmt.Errorf("%s: managed VLAN firewall is not ready: %w",n.Name,err))}
  }
@@ -200,7 +204,7 @@ func reconcileLinks(ctx context.Context,in *vip.Input)(map[string]string,error){
    if len(blocked)==0{issues=append(issues,fmt.Errorf("VLAN cleanup failed: %w %s",e,stderr.String()))}
   }
  }
- addrs:=platform.Addresses()
+ addrs:=platform.DescribeInterfaces(ctx,platform.Addresses())
  for id,n:=range in.Networks{
   if _,ok:=n.Links[in.Node];!ok||!n.Enabled{continue}
   if err:=serviceAddressReady(n,in.Node,addrs);err!=nil&&blocked[id]==""{blocked[id]=err.Error()}

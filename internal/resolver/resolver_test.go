@@ -51,3 +51,12 @@ func TestRenderedDefaultsAreSafe(t *testing.T) {
 		t.Error("lookups are forwarded although that was not chosen")
 	}
 }
+
+
+func TestMultipleForwardingProvidersOrderAndCustomTransport(t *testing.T){
+ v,err:=Normalize(json.RawMessage(`{"forwardAll":true,"forwardTls":true,"forwardServers":["9.9.9.9@853#dns.quad9.net","1.1.1.1@853#one.one.one.one","192.0.2.1@8853#dns.example.net"]}`))
+ if err!=nil{t.Fatal(err)}
+ p:=v.(Policy)
+ if len(p.ForwardServers)!=3||p.ForwardServers[0]!="9.9.9.9@853#dns.quad9.net"||p.ForwardServers[2]!="192.0.2.1@8853#dns.example.net"{t.Fatal(p.ForwardServers)}
+ if _,err:=Normalize(json.RawMessage(`{"forwardAll":true,"forwardTls":false,"forwardServers":["192.0.2.1@853#dns.example.net"]}`));err==nil{t.Fatal("silently accepted mixed transport")}
+}

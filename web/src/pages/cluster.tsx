@@ -1,6 +1,6 @@
 import { useState } from 'preact/hooks'
-import { ago, Any, api, can, ms, plural, useApi, when } from '../lib'
-import { Button, Check, confirmThen, Data, Dialog, Empty, Facts, Input, Link, Notice, Page, Section, State, toast, useAction } from '../ui'
+import { ago, Any, api, can, ms, plural, useApi, go, useLocation, when } from '../lib'
+import { Button, Check, confirmThen, Data, Dialog, Empty, Facts, Input, Link, Notice, Page, Section, State, Tabs, toast, useAction } from '../ui'
 import { AddNode } from './nodes'
 import { FlowMap, nodeHealth } from './shared'
 
@@ -10,34 +10,38 @@ export function Cluster() {
   const [rename, setRename] = useState<string | null>(null)
   const [pick, setPick] = useState<string | null>(null)
   const act = useAction()
+  const tabs: [string,string][] = [['overview','Overview'],['connections','Connections'],['voting','Voting'],['discovery','Discovery'],['identity','Identity']]
+  const requested = useLocation().query.get('tab')
+  const tab = tabs.some(([k])=>k===requested) ? requested! : 'overview'
   return <Page title="Cluster" about="One node leads configuration changes. Every healthy node answers DNS, whoever leads." actions={can('admin') && <>
     <Button onClick={() => setRename(q.data?.cluster.name ?? '')}>Rename</Button><Button kind="primary" onClick={() => setAdd(true)}>Add node</Button></>}>
+    <Tabs tabs={tabs} value={tab} onChange={t=>go('/cluster?tab='+t,true)}/>
     <Data q={q}>{d => {
       const c = d.cluster, n2 = d.nodes.length === 2
       const sel = d.nodes.find((n: Any) => n.id === pick) ?? d.nodes.find((n: Any) => n.leader) ?? d.nodes[0]
       return <>
         {n2 && <Notice t="warn" title="Two nodes keep DNS available, but not configuration changes">If the voting node fails, the other one keeps answering DNS and changes wait. Add a third node for automatic takeover.</Notice>}
-        <FlowMap cluster={c} nodes={d.nodes} vips={d.vips} />
-        <Section title="Connections" about="Choose a node to see how it connects to the others.">
+        {tab==='overview' && <FlowMap cluster={c} nodes={d.nodes} vips={d.vips} />}
+        {tab==='connections' && <Section title="Connections" about="Choose a node to see how it connects to the others.">
           <div class="overflow-x-auto"><Topology nodes={d.nodes} vips={d.vips} pick={sel?.id} onPick={setPick} /></div>
           {sel && <div class="mt-4 pt-4 border-t border-line"><div class="flex flex-wrap justify-between gap-2 mb-2"><h3><Link to={'/nodes/' + sel.id}>{sel.name}</Link></h3>
             {can('admin') && !sel.leader && sel.role === 'voter' && <Button small disabled={!sel.online} onClick={() => confirmThen({ title: `Make ${sel.name} the leader?`, body: 'Changes pause for a moment while leadership moves. DNS is not affected.', action: 'Transfer leadership', run: async () => { await api('POST', '/cluster/transfer', { node: sel.id }); toast(sel.name + ' now leads'); await q.reload() } })}>Make leader</Button>}</div>
             <Facts cols={3} items={[['Role', sel.leader ? 'Leader, voter' : sel.role === 'voter' ? 'Voter' : 'Replica without a vote'], ['State', <State t={nodeHealth(sel)[0]}>{nodeHealth(sel)[1]}</State>], ['Address', <span class="mono">{sel.clusterAddr}</span>],
               ['Configuration revision', sel.applied ? sel.applied.revision : 'none yet'], ['Replication lag', sel.lag < 0 ? 'unknown' : sel.lag === 0 ? 'none' : plural(sel.lag, 'entry', 'entries')], ['Round trip', sel.self ? 'this node' : sel.online ? ms(sel.rttUs) : 'no answer'],
               ['Last report', sel.seenAt ? ago(sel.seenAt) : 'never'], ['Clock difference', sel.self ? 'this node' : sel.online ? Math.abs(sel.skewMs) < 1000 ? 'under a second' : <State t="warn">{(sel.skewMs / 1000).toFixed(1)} s</State> : 'unknown'], ['Joined', when(sel.joinedAt)]]} /></div>}
-        </Section>
-        <Section title="Voting">
+        </Section>}
+        {tab==='voting' && <Section title="Voting">
           <div class="grid gap-4">
             <p class="max-w-[46rem]">{c.voters === 1 ? 'This cluster has one voter, so it cannot replace a failed leader.' : `A change is saved when ${c.quorum} of ${c.voters} voters store it. This cluster accepts changes with up to ${plural(c.tolerates, 'failed voter')}.`} Without a majority, DNS, filtering and recursion continue on every node with the last saved configuration.</p>
             <Check label="Choose voters automatically" hint="Keeps an odd number of voters: one for two nodes, three for three or four, five for five or more. Two voters would be worse than one, because either failure would stop changes. Roles set by hand on a node page are left alone." checked={d.autoVoters} disabled={!can('admin')} onChange={v => void act.run(async () => { const s = await api('GET', '/settings'); await api('PUT', '/settings', { settings: { ...s.settings, autoVoters: v }, secrets: {} }); await q.reload() }, 'Saved')} />
             {act.error && <p class="text-err">{act.error}</p>}
           </div>
-        </Section>
-        <Section title="Found on this network" about="Machines that run this software and do not belong to the cluster. Being listed here gives them no access." flush>
+        </Section>}
+        {tab==='discovery' && <Section title="Found on this network" about="Machines that run this software and do not belong to the cluster. Being listed here gives them no access." flush>
           {d.discovered.length ? <table class="tbl"><thead><tr><th>Name</th><th>Address</th><th>State</th><th>Version</th></tr></thead><tbody>{d.discovered.map((x: Any) => <tr key={x.node}><td>{x.name}<div class="hint">{x.platform}</div></td><td class="mono"><a href={'https://' + x.mgmt} target="_blank" rel="noreferrer">{x.mgmt}</a></td><td>{x.open ? <State t="wait">Waiting for setup</State> : `Member of “${x.clusterName}”`}</td><td>{x.version}</td></tr>)}</tbody></table>
             : <Empty>None right now. Install the software on another machine and it appears here. Machines on other networks join with a token and an address.</Empty>}
-        </Section>
-        <Section title="Identity"><Facts items={[['Cluster ID', <span class="mono">{c.id}</span>], ['Created', when(c.createdAt)], ['Consensus term', c.raft.term], ['Last log entry', c.raft.lastIndex], ['Last snapshot at entry', c.raft.lastSnapshotIndex], ['Recoveries', c.generation - 1]]} /></Section>
+        </Section>}
+        {tab==='identity' && <Section title="Identity"><Facts items={[['Cluster ID', <span class="mono">{c.id}</span>], ['Created', when(c.createdAt)], ['Consensus term', c.raft.term], ['Last log entry', c.raft.lastIndex], ['Last snapshot at entry', c.raft.lastSnapshotIndex], ['Recoveries', c.generation - 1]]} /></Section>}
       </>
     }}</Data>
     {add && <AddNode onClose={() => setAdd(false)} />}
@@ -65,3 +69,4 @@ function Topology({ nodes, vips, pick, onPick }: { nodes: Any[]; vips: Any[]; pi
     })}
   </svg>
 }
+

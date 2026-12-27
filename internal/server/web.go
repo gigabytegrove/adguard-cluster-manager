@@ -1039,7 +1039,7 @@ func (a *App) apiRoutes(public func(string, handler), need func(string, string, 
 	// Virtual addresses.
 	need(V,"GET /networks",func(_ http.ResponseWriter,r *http.Request)(any,error){return a.serviceNetworks(),nil})
  need(A,"PUT /networks/{id}",func(_ http.ResponseWriter,r *http.Request)(any,error){
- if !a.networkReady(){return nil,fail(409,"Upgrade all nodes to 1.0.5 before changing service networks")}
+ if !a.networkReady(){return nil,fail(409,"Upgrade all nodes to 1.0.6 before changing service networks")}
  n,err:=body[model.ServiceNetwork](r)
  if err!=nil{return nil,err}
  n.ID=r.PathValue("id")
@@ -1048,7 +1048,7 @@ func (a *App) apiRoutes(public func(string, handler), need func(string, string, 
  return M{"id":n.ID},err
  })
  need(A,"DELETE /networks/{id}",func(_ http.ResponseWriter,r *http.Request)(any,error){
- if !a.networkReady(){return nil,fail(409,"Upgrade all nodes to 1.0.5")}
+ if !a.networkReady(){return nil,fail(409,"Upgrade all nodes to 1.0.6")}
  _,err:=a.propose(r.Context(),"network.delete",principalOf(r).who(),consensus.Key{ID:r.PathValue("id")})
  return okay,err
  })
@@ -1093,7 +1093,7 @@ func (a *App) apiRoutes(public func(string, handler), need func(string, string, 
 		if err = vip.Validate(&v, nodes); err != nil {
 			return nil, err
 		}
-		if v.NetworkID!=""&&!a.networkReady(){return nil,fail(409,"Upgrade all nodes to 1.0.5")}
+		if v.NetworkID!=""&&!a.networkReady(){return nil,fail(409,"Upgrade all nodes to 1.0.6")}
  if err = a.vipFits(v); err != nil {
 			return nil, err
 		}

@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'preact/hooks'
-import { ago, Any, api, bytes, can, go, ms, num, pct, span, useApi, when } from '../lib'
+import { ago, Any, api, bytes, can, go, ms, num, pct, span, useApi, useLocation, when } from '../lib'
 import { Button, Chart, Check, confirmThen, Copy, Data, Dialog, Empty, Facts, Input, Link, Notice, Page, Problem, Section, Select, State, Tabs, toast, useAction } from '../ui'
+import { NodeNetworks } from './networks'
 import { SyncTable } from './sync'
 import { Meter, nodeHealth, syncWords } from './shared'
 
@@ -47,15 +48,17 @@ const sectionOptions = (t: Record<string, string>) => Object.entries(t).filter((
 
 export function NodePage({ id }: { id: string }) {
   const q = useApi<Any[]>('/nodes', ['cluster', 'status', 'sync', 'vip'], 10000)
-  const [tab, setTab] = useState('state')
+  const tab=useLocation().query.get('tab')||'state'
+  const setTab=(t:string)=>go('/nodes/'+id+'?tab='+t,true)
   const n = q.data?.find(x => x.id === id)
   if (q.data && !n) return <Page title="Node"><Notice t="off" title="This node is not a member of the cluster"><Link to="/nodes">Back to nodes</Link></Notice></Page>
   return <Page title={n?.name ?? 'Node'} about={<Link to="/nodes">All nodes</Link>} actions={n && <Actions n={n} reload={q.reload} />}>
     <Data q={q}>{() => <>
       {!n.online && <Notice t="bad" title={n.seenAt ? `This node has not answered since ${when(n.seenAt, true)}` : 'This node has not answered yet'}>{n.live ? 'The details below are its last report, not its present state. ' : ''}{n.error}</Notice>}
       {n.maintenance && <Notice t="off" title="This node is in maintenance mode">It holds no virtual addresses. DNS still answers on its own address.</Notice>}
-      <Tabs value={tab} onChange={setTab} tabs={[['state', 'State'], ['history', 'Load over time'], ['config', 'Local settings'], ['adguard', 'AdGuard Home'], ['sync', 'Synchronization'], ['logs', 'Logs']]} />
+      <Tabs value={tab} onChange={setTab} tabs={[['state', 'State'], ['network', 'Network & VLANs'], ['history', 'Load over time'], ['config', 'Local settings'], ['adguard', 'AdGuard Home'], ['sync', 'Synchronization'], ['logs', 'Logs']]} />
       {tab === 'state' && <StateTab n={n} />}
+      {tab === 'network' && <NodeNetworks node={n} />}
       {tab === 'history' && <Metrics id={id} />}
       {tab === 'config' && <LocalSettings n={n} reload={q.reload} />}
       {tab === 'adguard' && <AdGuard n={n} />}
@@ -95,7 +98,7 @@ function StateTab({ n }: { n: Any }) {
       {l.sync.error && <p class="text-err mt-2 [overflow-wrap:anywhere]">{l.sync.error}</p>}
       {can('admin') && <div class="mt-3"><Button small busy={act.busy} disabled={!n.online} onClick={() => void act.run(() => api('POST', `/nodes/${n.id}/rotate-certificate`, {}), 'A new certificate is in use')}>Rotate certificate</Button>{act.error && <p class="text-err mt-1">{act.error}</p>}</div>}
     </Section>
-    <Section title="Network">
+    <Section title="Network" actions={<Link to={'/nodes/'+n.id+'?tab=network'}>Manage VLANs</Link>}>
       <table class="tbl -mx-3 -mt-2"><thead><tr><th>Interface</th><th>Address</th></tr></thead><tbody>{l.interfaces.map((i: Any) => <tr key={i.interface+'-'+i.prefix}><td>{i.interface}<div class="hint mono">{i.mac}</div>{(i.kind || i.parent || i.vlan) && <div class="hint">{[i.kind, i.vlan ? "VLAN "+i.vlan : "", i.parent ? "parent "+i.parent : "", i.managed ? "AGCM-managed" : ""].filter(Boolean).join(" · ")}</div>}</td><td class="mono">{i.prefix||'No address'} · {i.up?'Up':'Down'}</td></tr>)}</tbody></table>
       <p class="mt-3"><b class="font-semibold">Virtual addresses:</b> {l.vip.supported ? l.vip.owned.length ? `holds ${l.vip.owned.length}` : 'eligible, holds none' : l.vip.reason}</p>{l.vip.error && <p class="text-err">{l.vip.error}</p>}
     </Section>

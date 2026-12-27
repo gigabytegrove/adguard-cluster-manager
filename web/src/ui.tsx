@@ -17,7 +17,7 @@ export function Icon({ n, size = 16, class: c = '' }: { n: string; size?: number
 // Larger navigation and page icons on a 24-unit grid.
 const big: Record<string, string> = {
   '/': 'M4 13h6V4H4zM14 20h6v-9h-6zM4 20h6v-3H4zM14 7h6V4h-6z', '/cluster': 'M12 8a2.5 2.5 0 1 0 0-5 2.5 2.5 0 0 0 0 5M5.5 21a2.5 2.5 0 1 0 0-5 2.5 2.5 0 0 0 0 5M18.5 21a2.5 2.5 0 1 0 0-5 2.5 2.5 0 0 0 0 5M10.8 7.8 6.8 16M13.2 7.8l4 8.2M8 18.5h8', '/nodes': 'M4 4h16v6H4zM4 14h16v6H4zM8 7h.01M8 17h.01M12 7h4M12 17h4', '/queries': 'M3 12h4l2.5-7 5 14 2.500-7H21', '/sync': 'M4 9a8 8 0 0 1 14-3l2 2M20 4v4h-4M20 15a8 8 0 0 1-14 3l-2-2M4 20v-4h4',
-  '/records': 'M5 3h11l3 3v15H5zM9 9h6M9 13h6M9 17h4', '/filtering': 'M3 5h18l-7 8.500V20l-4-2v-4.500z', '/clients': 'M4 5h12v9H4zM2 18h12M17 10h5v10h-5zM19.500 17h.01', '/security': 'M12 3l8 3v6c0 4.500-3.300 7.700-8 9-4.700-1.300-8-4.500-8-9V6zM8.500 12l2.500 2.500 4.500-5', '/resolvers': 'M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18M3 12h18M12 3c3 3 3 15 0 18M12 3c-3 3-3 15 0 18', '/vips': 'M12 21s7-6 7-11.500a7 7 0 0 0-14 0C5 15 12 21 12 21M12 12a2.500 2.500 0 1 0 0-5 2.500 2.500 0 0 0 0 5',
+  '/records': 'M5 3h11l3 3v15H5zM9 9h6M9 13h6M9 17h4', '/filtering': 'M3 5h18l-7 8.500V20l-4-2v-4.500z', '/clients': 'M4 5h12v9H4zM2 18h12M17 10h5v10h-5zM19.500 17h.01', '/security': 'M12 3l8 3v6c0 4.500-3.300 7.700-8 9-4.700-1.300-8-4.500-8-9V6zM8.500 12l2.500 2.500 4.500-5', '/resolvers': 'M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18M3 12h18M12 3c3 3 3 15 0 18M12 3c-3 3-3 15 0 18', '/networks': 'M3 4h18v6H3zM3 14h8v6H3zM13 14h8v6h-8zM12 10v2M7 12h10M7 12v2M17 12v2', '/vips': 'M12 21s7-6 7-11.500a7 7 0 0 0-14 0C5 15 12 21 12 21M12 12a2.500 2.500 0 1 0 0-5 2.500 2.500 0 0 0 0 5',
   '/diagnostics': 'M6 3v6a4 4 0 0 0 8 0V3M4 3h4M12 3h4M10 13v3a4.500 4.500 0 0 0 9 0v-2M19 14a2 2 0 1 0 0-4 2 2 0 0 0 0 4', '/history': 'M4 12a8 8 0 1 0 2.500-5.800L4 8.500M4 4v4.500h4.500M12 8v4.500l3 2', '/backups': 'M4 4h16v5H4zM5.500 9v11h13V9M10 13h4', '/updates': 'M12 3v12M7 10l5 5 5-5M4 20h16', '/settings': 'M4 7h9M17 7h3M4 17h3M11 17h9M15 9.500a2.500 2.500 0 1 0 0-5 2.500 2.500 0 0 0 0 5M9 19.500a2.500 2.500 0 1 0 0-5 2.500 2.500 0 0 0 0 5',
   search: 'M11 18a7 7 0 1 0 0-14 7 7 0 0 0 0 14M16 16l5 5', block: 'M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18M5.700 5.700l12.600 12.600', clock: 'M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18M12 7v5l3 2', leader: 'M4 8l4 4 4-7 4 7 4-4-2 11H6z', devices: 'M3 5h13v9H3zM1.500 18h11M16 9h6v11h-6z', globe: 'M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18M3 12h18M12 3c3 3 3 15 0 18M12 3c-3 3-3 15 0 18',
 }
@@ -73,8 +73,8 @@ export const Input = ({ label, hint, value, onChange, mono, autofocus, ...p }: I
   <input id={id} aria-describedby={d} class={'input ' + (mono ? 'font-mono' : '')} value={value} onInput={e => onChange(e.currentTarget.value)} spellcheck={false} autofocus={autofocus} {...(p as Any)} />}</Field>
 export const NumberInput = ({ value, onChange, ...p }: Omit<InP, 'onChange' | 'value'> & { value: number; onChange: (v: number) => void }) =>
   <Input {...p} type="number" value={Number.isNaN(value) ? '' : value} onChange={v => onChange(v === '' ? NaN : Number(v))} />
-export const Area = ({ label, hint, value, onChange, rows = 6, placeholder }: { label: string; hint?: ComponentChildren; value: string; onChange: (v: string) => void; rows?: number; placeholder?: string }) =>
-  <Field label={label} hint={hint}>{(id, d) => <textarea id={id} aria-describedby={d} class="input" rows={rows} value={value} placeholder={placeholder} spellcheck={false} onInput={e => onChange(e.currentTarget.value)} />}</Field>
+export const Area = ({ label, hint, value, onChange, rows = 6, placeholder, disabled }: { label: string; hint?: ComponentChildren; value: string; onChange: (v: string) => void; rows?: number; placeholder?: string; disabled?: boolean }) =>
+  <Field label={label} hint={hint}>{(id, d) => <textarea id={id} aria-describedby={d} class="input" rows={rows} value={value} placeholder={placeholder} disabled={disabled} spellcheck={false} onInput={e => onChange(e.currentTarget.value)} />}</Field>
 export const Select = ({ label, hint, value, onChange, options, disabled }: { label: string; hint?: ComponentChildren; value: string; onChange: (v: string) => void; options: [string, string][]; disabled?: boolean }) =>
   <Field label={label} hint={hint}>{(id, d) => <select id={id} aria-describedby={d} class="input" value={value} disabled={disabled} onChange={e => onChange(e.currentTarget.value)}>{options.map(([v, l]) => <option value={v} key={v}>{l}</option>)}</select>}</Field>
 
@@ -274,3 +274,4 @@ export function Chart({ title, times, series, format, height = 170 }: { title: s
     </div>
   </figure>
 }
+

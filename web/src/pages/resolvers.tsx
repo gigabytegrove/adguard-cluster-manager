@@ -1,6 +1,7 @@
+import { appendCustom, moveAddress, toggleAddresses } from './resolver-list'
 import { useEffect, useRef, useState } from 'preact/hooks'
-import { Any, api, can, ms, num, pct, span, useApi } from '../lib'
-import { Area, Button, Check, confirmThen, Data, Empty, Icon, Input, Notice, NumberInput, Page, Problem, Section, Select, State, useAction } from '../ui'
+import { Any, api, can, ms, num, pct, span, useApi, go, useLocation } from '../lib'
+import { Area, Button, Check, confirmThen, Data, Empty, Icon, Input, Notice, NumberInput, Page, Problem, Section, Select, State, Tabs, useAction } from '../ui'
 import { Overridden, SaveBar, useSection } from './config'
 
 // Provider addresses are published by the operators; presets only edit a
@@ -15,18 +16,44 @@ const providers = [
 ]
 type Provider = typeof providers[number]
 type Protocol = 'udp' | 'tcp' | 'tls' | 'https'
-function ProviderPicker({ managed, disabled, onApply }: { managed: boolean; disabled?: boolean; onApply: (p: Provider, protocol: Protocol, ipv6: boolean) => void }) {
-  const [provider, setProvider] = useState('')
-  const [protocol, setProtocol] = useState<Protocol>('tls')
-  const [ipv6, setIPv6] = useState(false)
-  const p = providers.find(q => q.id === provider)
-  const options: [string, string][] = managed ? [['tls', 'DNS over TLS (encrypted)'], ['udp', 'Standard DNS']] : [['tls', 'DNS over TLS (encrypted)'], ['https', 'DNS over HTTPS (encrypted)'], ['udp', 'Standard DNS (UDP)'], ['tcp', 'Standard DNS (TCP)']]
-  return <div class="grid gap-3 mb-5">
-    <div class="grid sm:grid-cols-2 gap-4"><Select label="Public DNS provider" value={provider} onChange={setProvider} disabled={disabled} options={[['', 'Choose a provider'], ...providers.map(q => [q.id, q.name] as [string, string])]} /><Select label="Transport" value={protocol} onChange={v => setProtocol(v as Protocol)} disabled={disabled} options={options} /></div>
-    {p && <><p class="hint">{p.detail} · <a class="underline" href={p.docs} target="_blank" rel="noopener noreferrer">Provider documentation</a>. Provider blocking cannot be overridden by a local allowlist.</p>
-      <Check label="Include IPv6 servers" hint={managed ? 'Requires working IPv6 connectivity on every participating node.' : 'Requires working IPv6 connectivity. Encrypted DNS uses a hostname; this option controls its bootstrap addresses.'} checked={ipv6} disabled={disabled} onChange={setIPv6} />
-      <div><Button disabled={disabled} onClick={() => onApply(p, protocol, ipv6)}>Use {p.name}</Button><span class="hint ml-3">Edits the draft only. Review and save to apply.</span></div></>}
+function preset(p:Provider,protocol:Protocol,managed:boolean,ipv6=false):string[]{
+  const ips=ipv6?p.ipv6:p.ips
+  if(managed)return protocol==='tls'?ips.map(ip=>ip+'@853#'+p.tls):ips
+  if(protocol==='https')return ipv6?[]:[p.doh]
+  if(protocol==='tls')return ipv6?[]:['tls://'+p.tls]
+  return protocol==='tcp'?ips.map(ip=>'tcp://'+(ip.includes(':')?'['+ip+']':ip)):ips
+}
+function ProviderList({managed,disabled,protocol,items,onChange}:{
+  managed:boolean;disabled?:boolean;protocol:Protocol;items:string[];onChange:(items:string[],p:Provider,adding:boolean)=>void
+}){
+  const toggle=(p:Provider,entries:string[],on:boolean)=>{
+    const next=toggleAddresses(items,entries,on)
+    onChange(next,p,on)
+  }
+  return <div class="overflow-x-auto mb-4"><table class="tbl"><thead><tr><th>Provider</th><th>IPv4 / endpoint</th>{(managed||protocol==='udp'||protocol==='tcp')&&<th>IPv6</th>}</tr></thead><tbody>
+    {providers.map(p=>{
+      const base=preset(p,protocol,managed),v6=preset(p,protocol,managed,true)
+      const check=(entries:string[],label:string)=><Check label={label} hint={entries.join(', ')} checked={entries.length>0&&entries.every(x=>items.includes(x))} disabled={disabled||entries.length===0} onChange={on=>toggle(p,entries,on)}/>
+      return <tr key={p.id}><td><a href={p.docs} target="_blank" rel="noopener noreferrer" class="font-semibold">{p.name}</a><div class="hint">{p.detail}</div></td><td>{check(base,'Use '+p.name)}</td>{(managed||protocol==='udp'||protocol==='tcp')&&<td>{check(v6,'Include IPv6')}</td>}</tr>
+    })}
+  </tbody></table><p class="hint mt-2">Choose one or several providers. Provider-level filtering cannot be overridden by local allowlists. IPv6 requires working connectivity.</p></div>
+}
+function ServerList({items,disabled,onChange,label,hint}:{
+  items:string[];disabled?:boolean;onChange:(items:string[])=>void;label:string;hint:string
+}){
+  const [custom,setCustom]=useState('')
+  const move=(i:number,delta:number)=>onChange(moveAddress(items,i,delta))
+  const add=()=>{if(custom.trim()){onChange(appendCustom(items,custom));setCustom('')}}
+  return <div class="mb-4"><h3 class="font-semibold mb-1">{label}</h3><p class="hint mb-2">{hint}</p>
+    {items.length?<div class="overflow-x-auto"><table class="tbl"><thead><tr><th>Server address</th><th class="num">Order / remove</th></tr></thead><tbody>{items.map((x,i)=><tr key={i}><td><input class="input font-mono min-w-40" aria-label={'Server address '+(i+1)} value={x} disabled={disabled} spellcheck={false} onInput={e=>onChange(items.map((y,k)=>k===i?e.currentTarget.value:y))}/></td><td class="num whitespace-nowrap"><Button kind="quiet" small aria-label={'Move '+x+' up'} disabled={disabled||i===0} onClick={()=>move(i,-1)}><Icon n="up"/></Button><Button kind="quiet" small aria-label={'Move '+x+' down'} disabled={disabled||i===items.length-1} onClick={()=>move(i,1)}><Icon n="down"/></Button><Button kind="quiet" small aria-label={'Remove '+x} disabled={disabled} onClick={()=>onChange(items.filter((_,k)=>k!==i))}><Icon n="trash"/></Button></td></tr>)}</tbody></table></div>:<Empty>No forwarding servers selected.</Empty>}
+    <div class="mt-3"><Area label="Add custom servers" rows={3} value={custom} onChange={setCustom} disabled={disabled} hint="Enter one server per line. Existing selections are retained."/><Button small disabled={disabled||!custom.trim()} onClick={add}>Add to list</Button></div>
   </div>
+}
+function DirectProviders({v,S,op}:Any){
+  const [protocol,setProtocol]=useState<Protocol>('tls')
+  return <><Select label="Transport for provider presets" value={protocol} onChange={x=>setProtocol(x as Protocol)} disabled={!op} options={[['tls','DNS over TLS'],['https','DNS over HTTPS'],['udp','Standard DNS (UDP)'],['tcp','Standard DNS (TCP)']]}/>
+    <ProviderList managed={false} disabled={!op} protocol={protocol} items={v.upstream_dns} onChange={(entries,p,adding)=>S({upstream_dns:entries,...(adding&&(protocol==='tls'||protocol==='https')&&!v.bootstrap_dns.some((x:string)=>x.trim())?{bootstrap_dns:[...p.ips]}:{})})}/>
+  </>
 }
 
 function Benchmark({ nodes }: { nodes: Any[] }) {
@@ -119,19 +146,28 @@ function ResolverHistory({ nodes }: { nodes: Any[] }) {
 export function Resolvers() {
   const nodes = useApi<Any[]>('/nodes', ['status'], 15000)
   const act = useAction()
+  const tabs:[string,string][]=[['state','Overview'],['providers','DNS providers'],['recursion','Recursion & cache'],['zones','Private zones'],['upstreams','AdGuard upstreams'],['benchmark','Compare resolvers'],['history','Performance history']]
+  const requested=useLocation().query.get('tab')||'state'
+  const tab=tabs.some(([k])=>k===requested)?requested:'state'
+  // Keep both drafts mounted at page scope while switching tabs.
+  const policy=useSection('resolver'), upstreams=useSection('upstreams')
   const [name, setName] = useState('')
   const flush = (n: Any) => act.run(() => api('POST', `/nodes/${n.id}/flush`, { name }), `Cache cleared on ${n.name}`)
   return <Page title="Resolvers" about="Choose direct recursion, a public DNS provider, or your own upstream servers. Filtering and floating addresses remain on the cluster.">
+    <Tabs tabs={tabs} value={tab} onChange={t=>go('/resolvers?tab='+t,true)}/>
+    {(policy.dirty||upstreams.dirty)&&<p class="hint mb-3">Unsaved changes: {[policy.dirty?'Managed resolver':null,upstreams.dirty?'AdGuard upstreams':null].filter(Boolean).join(', ')}. Switch tabs without losing this draft.</p>}
     <Problem text={act.error} />
-    <Section title="State" flush actions={can('operator') && <input class="input !w-60" aria-label="Domain to clear from caches" placeholder="Domain to clear, or empty for all" value={name} onInput={e => setName(e.currentTarget.value)} />}><Data q={nodes}>{l => <table class="tbl"><thead><tr><th>Node</th><th>Resolver</th><th class="num">Lookups</th><th class="num">From cache</th><th class="num">Average recursion</th><th class="num">Failed validation</th><th>Running</th><th></th></tr></thead><tbody>{l.map(n => { const r = n.live?.resolver, s = r?.stats; return <tr key={n.id}><td class="font-semibold">{n.name}</td>
+    {tab==='state'&&<Section title="State" flush actions={can('operator') && <input class="input !w-60" aria-label="Domain to clear from caches" placeholder="Domain to clear, or empty for all" value={name} onInput={e => setName(e.currentTarget.value)} />}><Data q={nodes}>{l => <table class="tbl"><thead><tr><th>Node</th><th>Resolver</th><th class="num">Lookups</th><th class="num">From cache</th><th class="num">Average recursion</th><th class="num">Failed validation</th><th>Running</th><th></th></tr></thead><tbody>{l.map(n => { const r = n.live?.resolver, s = r?.stats; return <tr key={n.id}><td class="font-semibold">{n.name}</td>
       {!n.online || !r ? <td colSpan={6}><State t="bad">Offline, no current data</State></td> : !r.managed ? <td colSpan={6} class="text-dim">Not managed. This node uses other upstream servers.</td> : <><td><State t={r.ok ? 'ok' : 'bad'}>{r.ok ? 'Unbound ' + s.version : r.error}</State><div class="hint mono">{r.addr}</div></td><td class="num">{num(s.queries)}</td><td class="num">{pct(s.cacheHits, s.queries)}</td><td class="num">{s.recursionSeconds ? ms(s.recursionSeconds * 1e6) : 'none yet'}</td><td class="num">{num(s.bogus)}</td><td>{span(s.uptime)}</td></>}
-      <td class="num">{can('operator') && <Button small disabled={!n.online || !r?.managed || act.busy} onClick={() => void flush(n)}>Clear cache</Button>}</td></tr> })}</tbody></table>}</Data></Section>
-    <Policy nodes={nodes.data ?? []} /><Upstreams nodes={nodes.data ?? []} /><Benchmark nodes={nodes.data ?? []} /><ResolverHistory nodes={nodes.data ?? []} />
+      <td class="num">{can('operator') && <Button small disabled={!n.online || !r?.managed || act.busy} onClick={() => void flush(n)}>Clear cache</Button>}</td></tr> })}</tbody></table>}</Data></Section>}
+    {['providers','recursion','zones'].includes(tab)&&<Policy nodes={nodes.data??[]} s={policy} tab={tab}/>}
+    {tab==='upstreams'&&<Upstreams nodes={nodes.data??[]} s={upstreams}/>}
+    {tab==='benchmark'&&<Benchmark nodes={nodes.data??[]}/>}
+    {tab==='history'&&<ResolverHistory nodes={nodes.data??[]}/>}
   </Page>
 }
 
-function Upstreams({ nodes }: { nodes: Any[] }) {
-  const s = useSection('upstreams')
+function Upstreams({ nodes,s }: { nodes: Any[];s:ReturnType<typeof useSection<Any>> }) {
   const local = '127.0.0.1:5335', v = s.value, S = (p: Any) => s.set({ ...v, ...p })
   const none = nodes.filter(n => n.live && !n.live.resolver.managed)
   const op = can('operator')
@@ -139,39 +175,47 @@ function Upstreams({ nodes }: { nodes: Any[] }) {
     <p class="mb-3"><State t={only ? 'ok' : 'off'}>{only ? 'Default to local Unbound' : 'To the servers below'}</State></p>
     {only && none.length > 0 && <Notice t="bad" title={`${none.map(n => n.name).join(', ')} has no local resolver`}>These nodes cannot resolve names with this setting. Give them their own value in their local settings.</Notice>}
     {!only && op && <div class="mb-4"><Button onClick={() => confirmThen({ title: 'Use local Unbound?', body: 'This replaces the default upstream and bootstrap entries and removes fallback servers. Existing domain-specific upstreams are retained. Review the draft before saving.', action: 'Use local resolver', run: () => S({ upstream_dns: [local, ...v.upstream_dns.filter((x: string) => x.trim().startsWith('[/'))], bootstrap_dns: [local], fallback_dns: [] }) })}>Use local Unbound</Button></div>}
-    <details class="mb-4"><summary class="font-semibold">Choose a provider directly in AdGuard Home</summary><p class="hint my-3">Advanced: this bypasses Unbound for default requests, including its private zones and local cache. For installations with managed Unbound, use the provider selector above to retain those features.</p>
-      <ProviderPicker managed={false} disabled={!op} onApply={(p, protocol, ipv6) => confirmThen({ title: 'Use ' + p.name + ' directly?', body: 'The default upstream, bootstrap and fallback lists will be replaced in the draft. Domain-specific upstream rules will be retained. Provider-level filtering may override your local allowlist.', action: 'Use provider', run: () => {
-        const ips = ipv6 ? [...p.ips, ...p.ipv6] : p.ips
-        const selected = protocol === 'https' ? [p.doh] : protocol === 'tls' ? ['tls://' + p.tls] : protocol === 'tcp' ? ips.map(ip => 'tcp://' + (ip.includes(':') ? '[' + ip + ']' : ip)) : ips
-        S({ upstream_dns: [...selected, ...v.upstream_dns.filter((x: string) => x.trim().startsWith('[/'))], bootstrap_dns: [...ips], fallback_dns: [] })
-      } })} /></details>
+    <details class="mb-4"><summary class="font-semibold">Choose a provider directly in AdGuard Home</summary><p class="hint my-3">Advanced: direct upstreams may bypass Unbound for default requests, including its private zones and local cache; selection depends on the AdGuard Home upstream mode. For installations with managed Unbound, use the DNS providers tab to retain those features.</p>
+      <DirectProviders v={v} S={S} op={op}/></details>
     {v.use_private_ptr_resolvers && !v.local_ptr_upstreams.some((x: string) => x.trim()) && <Notice t="warn" title="Private reverse DNS needs an explicit local server">This legacy setting is treated as disabled until you configure a private DNS server. It must not inherit a node's operating-system resolver.</Notice>}
-    <div class="grid md:grid-cols-2 gap-4"><Area label="Upstream servers" rows={4} hint={<>One per line. <span class="mono">[/home.arpa/]192.168.0.1</span> sends one domain elsewhere.</>} value={v.upstream_dns.join('\n')} onChange={x => S({ upstream_dns: x.split('\n') })} /><Area label="Fallback servers" rows={4} hint="Used only when every upstream fails. Empty by default, so lookups never go to a public service unasked." value={v.fallback_dns.join('\n')} onChange={x => S({ fallback_dns: x.split('\n') })} />
+    <div class="grid md:grid-cols-2 gap-4"><ServerList label="Upstream servers" hint="Order and edit the list; domain rules may use [/home.arpa/]192.168.0.1. AdGuard selects servers according to its mode." items={v.upstream_dns} disabled={!op} onChange={upstream_dns=>S({upstream_dns})}/><Area label="Fallback servers" rows={4} hint="Used only when every upstream fails. Empty by default, so lookups never go to a public service unasked." value={v.fallback_dns.join('\n')} onChange={x => S({ fallback_dns: x.split('\n') })} />
       <Area label="Bootstrap servers" rows={2} hint="Find the addresses of encrypted upstream servers. If this list is empty, AdGuard Home uses public ones, so it must have an entry." value={v.bootstrap_dns.join('\n')} onChange={x => S({ bootstrap_dns: x.split('\n') })} /><Area label="Servers for private addresses" rows={2} hint="Enter a DNS server authoritative for your private reverse zones. Never use the cluster’s own floating address or a public resolver here." value={v.local_ptr_upstreams.join('\n')} onChange={x => S({ local_ptr_upstreams: x.split('\n'), ...(x.trim() ? {} : { use_private_ptr_resolvers: false }) })} />
       <div class="md:col-span-2"><p class="hint mb-2">Parallel mode races multiple configured AdGuard upstreams for the first usable answer. It increases upstream traffic and does not combine DNS records. Use providers with compatible filtering policies.</p><Button disabled={!op || v.upstream_mode === 'parallel'} onClick={() => S({ upstream_mode: 'parallel' })}>Prefer fastest response (parallel)</Button></div><Select label="With several upstream servers" value={v.upstream_mode} onChange={upstream_mode => S({ upstream_mode })} options={[['load_balance', 'Adaptive: favor reliable, fast servers'], ['parallel', 'Parallel: first response wins'], ['fastest_addr', 'Fastest returned IP (extra connection tests)']]} /><NumberInput label="Wait for an answer (seconds)" min={1} value={v.upstream_timeout} onChange={upstream_timeout => S({ upstream_timeout })} />
       <Check label="Look up names of private addresses" hint="Requires explicit private DNS servers; defaults to off when none are configured." disabled={!op || (!v.use_private_ptr_resolvers && !v.local_ptr_upstreams.some((x: string) => x.trim()))} checked={v.use_private_ptr_resolvers} onChange={use_private_ptr_resolvers => S({ use_private_ptr_resolvers })} /><Check label="Show device names for clients" checked={v.resolve_clients} onChange={resolve_clients => S({ resolve_clients })} /></div><SaveBar s={s} /></Section> }}</Data>
 }
 
-function Policy({ nodes }: { nodes: Any[] }) {
-  const s = useSection('resolver'), v = s.value, S = (p: Any) => s.set({ ...v, ...p }), op = can('operator')
-  return <Data q={s.q}>{() => v && <><Section title="DNS provider" about="Recommended for managed nodes: retain Unbound caching, local zones and DNSSEC."><Overridden s={s} />
+function Policy({ nodes,s,tab }: { nodes: Any[];s:ReturnType<typeof useSection<Any>>;tab:string }) {
+  const v = s.value, S = (p: Any) => s.set({ ...v, ...p }), op = can('operator')
+  return <Data q={s.q}>{() => v && <>{tab==='providers'&&<Section title="DNS providers" about="Recommended for managed nodes: retain Unbound caching, local zones and DNSSEC."><Overridden s={s} />
       <p class="mb-3"><State t="off">{v.forwardAll ? 'Forwarding to selected servers' : 'Independent recursive DNS'}</State></p>
       {nodes.some(n => n.live && !n.live.resolver.managed) && <Notice t="warn" title="Some nodes do not run managed Unbound">Configure those nodes through AdGuard Home upstream settings or node overrides. This section affects only managed Unbound instances.</Notice>}
-      <ProviderPicker managed={true} disabled={!op} onApply={(p, protocol, ipv6) => {
-        const ips = ipv6 ? [...p.ips, ...p.ipv6] : p.ips
-        S({ forwardAll: true, forwardTls: protocol === 'tls', forwardServers: protocol === 'tls' ? ips.map(ip => ip + '@853#' + p.tls) : ips })
-      }} />
-      <div class="grid gap-4"><Check label="Forward all public DNS lookups to selected servers" hint="Off keeps direct recursion. Private forwarding zones and local records remain in effect." checked={v.forwardAll} disabled={!op} onChange={forwardAll => S({ forwardAll })} />
-      {v.forwardAll && <><Check label="Encrypt forwarding with DNS over TLS" checked={v.forwardTls} disabled={!op} onChange={forwardTls => S({ forwardTls })} /><Area label="Forwarding servers (editable custom addresses)" rows={3} hint={v.forwardTls ? <>IP, port and certificate name: <span class="mono">192.0.2.1@853#dns.example.net</span></> : 'One IP address per line; optional @port.'} value={v.forwardServers.join('\n')} onChange={x => S({ forwardServers: x.split('\n') })} /></>}</div><SaveBar s={{ ...s, save: (x: Any, m?: string) => s.save({ ...x, forwardServers: x.forwardServers.filter((y: string) => y.trim()) }, m) }} /></Section>
-    <Section title="Recursion and validation" about="Applies to the managed resolver on every node. Each node checks a new configuration before using it, and goes back if it does not work."><Overridden s={s} />
+      <div class="grid gap-4 mb-4"><Check label="Forward public DNS lookups to selected servers" hint="Off keeps direct recursion. Private forwarding zones and local records remain in effect." checked={v.forwardAll} disabled={!op} onChange={forwardAll=>S({forwardAll})}/>
+      <Check label="Encrypt forwarding with DNS over TLS" checked={v.forwardTls} disabled={!op} onChange={tls=>{
+        // Convert known provider entries only. Custom entries remain editable
+        // because their certificate names cannot be inferred.
+        const previous:Protocol=v.forwardTls?'tls':'udp',next:Protocol=tls?'tls':'udp'
+        const known=new Map<string,string>()
+        for(const p of providers)for(const ipv6 of [false,true]){
+          const old=preset(p,previous,true,ipv6),fresh=preset(p,next,true,ipv6)
+          old.forEach((x,i)=>known.set(x,fresh[i]))
+        }
+        S({forwardTls:tls,forwardServers:[...new Set(v.forwardServers.map((x:string)=>known.get(x)||x))]})
+      }}/></div>
+      <ProviderList managed={true} disabled={!op} protocol={v.forwardTls?'tls':'udp'} items={v.forwardServers} onChange={(forwardServers,_p,adding)=>S({forwardServers,...(adding?{forwardAll:true}:{})})}/>
+      <ServerList label="Selected forwarding servers" hint={v.forwardTls?'One IP@port#certificate-name per entry (for example 192.0.2.1@853#dns.example.net). All forwarders share TLS mode. Unbound selects based on observed performance, not strict list order.':'One IP address per entry, optional @port. Unbound selects based on observed performance, not strict list order.'} items={v.forwardServers} disabled={!op} onChange={forwardServers=>S({forwardServers})}/>
+      {v.forwardServers.some((x:string)=>v.forwardTls?!x.includes('#'):x.includes('#'))&&<Notice t="warn" title="Review custom server transport">Custom addresses must match the selected transport. For TLS, provide the certificate name and port. For ordinary DNS, remove the TLS certificate name and use the correct DNS port.</Notice>}
+      {v.forwardAll&&!v.forwardServers.length&&<Notice t="warn" title="No forwarding servers">Add at least one server or turn off forwarding to use independent recursion.</Notice>}
+      <SaveBar s={s}/></Section>}
+    {tab==='recursion'&&<Section title="Recursion and validation" about="Applies to the managed resolver on every node. Each node checks a new configuration before using it, and goes back if it does not work."><Overridden s={s} />
     <p class="mb-4 max-w-[46rem] hint">{v.forwardAll ? 'The chosen upstream resolves public names. Unbound keeps its local cache and configured DNSSEC validation.' : 'Direct recursion contacts root, top-level-domain and authoritative servers rather than relying on one public provider. These requests are not encrypted.'}</p>
     <div class="grid sm:grid-cols-2 gap-4"><Check label="Validate DNSSEC signatures" hint="Rejects forged answers for signed domains." checked={v.dnssec} onChange={x => x ? S({ dnssec: true }) : confirmThen({ title: 'Stop validating DNSSEC?', body: 'Forged answers would be accepted on every node. The change takes effect when you save.', action: 'Turn off', danger: true, run: () => S({ dnssec: false }) })} /><Check label="Send each server only the part of the name it needs" hint="QNAME minimization." checked={v.qnameMinimization} onChange={qnameMinimization => S({ qnameMinimization })} />
       <Check label="Protect against rebinding" hint="Removes private addresses from answers of public domains." checked={v.rebindProtection} onChange={x => x ? S({ rebindProtection: true }) : confirmThen({ title: 'Stop rebinding protection?', body: 'Websites could then point their names at devices in your network. If one domain needs this, list it as an exception instead.', action: 'Turn off', danger: true, run: () => S({ rebindProtection: false }) })} /><Check label="Derive missing names from signed answers" hint="Aggressive NSEC. Fewer lookups for names that do not exist." checked={v.aggressiveNsec} onChange={aggressiveNsec => S({ aggressiveNsec })} />
       <Check label="Refresh popular names early" checked={v.prefetch} onChange={prefetch => S({ prefetch })} /><Check label="Use expired answers when servers do not respond" checked={v.serveExpired} onChange={serveExpired => S({ serveExpired })} /><Check label="Use IPv6 for recursion" hint="Turn off if this network has no working IPv6." checked={v.ipv6} onChange={ipv6 => S({ ipv6 })} /><NumberInput label="Cache size in MB" hint="0 chooses a size that suits each node's memory." min={0} max={16384} value={v.cacheMb} onChange={cacheMb => S({ cacheMb })} />
       <NumberInput label="Shortest cache time (seconds)" min={0} max={3600} value={v.minTtl} onChange={minTtl => S({ minTtl })} /><NumberInput label="Longest cache time (seconds)" min={0} max={604800} value={v.maxTtl} onChange={maxTtl => S({ maxTtl })} />
       <Area label="Domains that may use private addresses" rows={3} hint="Exceptions to rebinding protection. One per line." value={v.privateDomains.join('\n')} onChange={x => S({ privateDomains: x.split('\n') })} /></div>
-    <SaveBar s={{ ...s, save: (x: Any, m?: string) => s.save({ ...x, privateDomains: x.privateDomains.filter((d: string) => d.trim()) }, m) }} /></Section>
-    <Section title="Private zones" about="Send lookups for a domain to a server in your network, such as a router or domain controller." actions={op && <Button onClick={() => S({ forwardZones: [...v.forwardZones, { zone: '', servers: [''], dnssec: false }] })}>Add zone</Button>}>
-      {v.forwardZones.length ? <div class="grid gap-3">{v.forwardZones.map((z: Any, i: number) => { const set = (p: Any) => S({ forwardZones: v.forwardZones.map((y: Any, k: number) => k === i ? { ...y, ...p } : y) }); return <div key={i} class="grid sm:grid-cols-[1fr_1fr_auto_auto] gap-3 items-end"><Input label="Domain" mono value={z.zone} onChange={zone => set({ zone })} placeholder="corp.example" /><Input label="Servers, separated by commas" mono value={z.servers.join(', ')} onChange={x => set({ servers: x.split(',').map(y => y.trim()) })} placeholder="192.168.0.1" /><div class="pb-2"><Check label="DNSSEC" checked={z.dnssec} onChange={dnssec => set({ dnssec })} /></div><Button kind="quiet" aria-label="Delete zone" onClick={() => S({ forwardZones: v.forwardZones.filter((_: Any, k: number) => k !== i) })}><Icon n="trash" /></Button></div> })}</div> : <Empty>None. All domains are resolved directly.</Empty>}<SaveBar s={s} /></Section>
+    <SaveBar s={{ ...s, save: (x: Any, m?: string) => s.save({ ...x, privateDomains: x.privateDomains.filter((d: string) => d.trim()) }, m) }} /></Section>}
+    {tab==='zones'&&<Section title="Private zones" about="Send lookups for a domain to a server in your network, such as a router or domain controller." actions={op && <Button onClick={() => S({ forwardZones: [...v.forwardZones, { zone: '', servers: [''], dnssec: false }] })}>Add zone</Button>}>
+      {v.forwardZones.length ? <div class="grid gap-3">{v.forwardZones.map((z: Any, i: number) => { const set = (p: Any) => S({ forwardZones: v.forwardZones.map((y: Any, k: number) => k === i ? { ...y, ...p } : y) }); return <div key={i} class="grid sm:grid-cols-[1fr_1fr_auto_auto] gap-3 items-end"><Input label="Domain" mono value={z.zone} onChange={zone => set({ zone })} placeholder="corp.example" /><Input label="Servers, separated by commas" mono value={z.servers.join(', ')} onChange={x => set({ servers: x.split(',').map(y => y.trim()) })} placeholder="192.168.0.1" /><div class="pb-2"><Check label="DNSSEC" checked={z.dnssec} onChange={dnssec => set({ dnssec })} /></div><Button kind="quiet" aria-label="Delete zone" onClick={() => S({ forwardZones: v.forwardZones.filter((_: Any, k: number) => k !== i) })}><Icon n="trash" /></Button></div> })}</div> : <Empty>None. All domains are resolved directly.</Empty>}<SaveBar s={s} /></Section>}
     </>}</Data>
 }
+

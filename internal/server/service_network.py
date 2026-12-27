@@ -24,7 +24,25 @@ def owned(dev, key):
 
 def clean(path):
     key = path.name
-    dev = json.loads(path.read_text())['dev']
+    c = json.loads(path.read_text())
+    dev = c['dev']
+    if c['link']['mode']=='attached':
+        # Existing VLANs are never deleted, brought down or renamed. A label
+        # identifies just the address added by this controller.
+        if not re.fullmatch(r'[A-Za-z0-9_][A-Za-z0-9_.-]{0,9}',dev):
+            raise ValueError('invalid attached interface journal')
+        if pathlib.Path('/sys/class/net',dev).exists():
+            if not any(l['ifname']==dev for l in vlan_children(c['link']['parent'],c['tag'])):
+                raise ValueError(f'{dev} no longer matches the recorded VLAN; refusing to remove an address')
+            current = addresses(dev)
+            for a in current:
+                if a['local']==c['link']['address'] and a.get('label')==dev+':agcm':
+                    prefix=ip.IPv4Interface(f"{a['local']}/{a['prefixlen']}").network
+                    if any(other['local']!=a['local'] and ip.IPv4Address(other['local']) in prefix for other in current):
+                        raise ValueError(f'{dev} now has other addresses in {prefix}; refusing to remove a possibly primary address')
+                    run('ip','addr','del',f"{a['local']}/{a['prefixlen']}",'dev',dev)
+        path.unlink()
+        return
     if not re.fullmatch(r'agcm[0-9]{1,4}', dev):
         raise ValueError('invalid journal')
     if not owned(dev, key) and pathlib.Path('/sys/class/net', dev).exists():
@@ -38,6 +56,19 @@ def clean(path):
     run('nft','delete','table','inet',table,check=False)
     path.unlink()
 
+def addresses(dev):
+    return [a for l in json.loads(run('ip','-j','-4','addr','show','dev',dev)) for a in l.get('addr_info',[])]
+
+def vlan_children(parent,tag):
+    links=json.loads(run('ip','-j','-d','link','show'))
+    parent_index=next((l['ifindex'] for l in links if l['ifname']==parent),None)
+    if parent_index is None:
+        raise ValueError(f'VLAN parent {parent} does not exist')
+    return [l for l in links if
+            (l.get('link')==parent or l.get('link_index')==parent_index)
+            and l.get('linkinfo',{}).get('info_kind')=='vlan'
+            and l.get('linkinfo',{}).get('info_data',{}).get('id')==tag]
+
 def config(n):
     b=n['links'][node]
     return dict(dev=b['interface'], link=b, cidr=n['cidr'], tag=n['vlan'],
@@ -46,7 +77,9 @@ def config(n):
 def ensure(key,c):
     b=c['link']
     dev,tag,parent=c['dev'],c['tag'],b['parent']
-    if not 1<=tag<=4094 or dev!='agcm'+str(tag) or not re.fullmatch('[A-Za-z0-9_][A-Za-z0-9_.-]{0,14}',parent):
+    attached=b['mode']=='attached'
+    valid_dev = re.fullmatch(r'[A-Za-z0-9_][A-Za-z0-9_.-]{0,9}',dev) if attached else dev=='agcm'+str(tag)
+    if not 1<=tag<=4094 or not valid_dev or not re.fullmatch('[A-Za-z0-9_][A-Za-z0-9_.-]{0,14}',parent):
         raise ValueError('invalid VLAN')
     network=ip.IPv4Network(c['cidr'])
     addr=str(ip.IPv4Address(b['address']))
@@ -57,32 +90,39 @@ def ensure(key,c):
     if os.getenv('AGCM_NETWORK')=='host' or (b['mode']=='dhcp' and os.getenv('AGCM_CONTAINER')):
         raise ValueError('host mode requires an existing link')
     previous = json.loads(path.read_text()) if path.exists() else None
+    children=vlan_children(parent,tag)
+    if attached:
+        matching=next((l for l in children if l['ifname']==dev),None)
+        if not matching or 'UP' not in matching.get('flags',[]):
+            raise ValueError(f'{dev} must be an up VLAN {tag} child of {parent}; AGCM does not change external link state')
+        if owned(dev,key) or str(matching.get('ifalias','')).startswith('agcm:'):
+            raise ValueError('select managed mode for an AGCM-owned VLAN')
     if not path.exists():
-        if pathlib.Path('/sys/class/net',dev).exists():
-            raise ValueError('interface already exists, use existing mode')
-        links=json.loads(run('ip','-j','-d','link','show'))
-        for link in links:
-            info=link.get('linkinfo',{})
-            if link.get('link')==parent and info.get('info_kind')=='vlan' and info.get('info_data',{}).get('id')==tag:
-                raise ValueError('parent already carries this VLAN')
+        if not attached and children:
+            names=', '.join(l['ifname'] for l in children)
+            raise ValueError(f'{parent} already has VLAN {tag} on {names}. Reuse that child, or choose Assign address to existing VLAN; other tags and untagged traffic on {parent} remain supported')
+        if not attached and pathlib.Path('/sys/class/net',dev).exists():
+            raise ValueError(f'{dev} already exists; AGCM will not replace a foreign interface')
+        if attached and any(a['local']==addr for a in addresses(dev)):
+            raise ValueError(f'{addr} already exists on {dev}; choose Existing interface to retain external ownership')
         for link in json.loads(run('ip','-j','-4','addr','show')):
             for a in link.get('addr_info',[]):
                 if network.overlaps(ip.IPv4Interface(str(a['local'])+'/'+str(a['prefixlen'])).network):
-                    raise ValueError('overlaps a local subnet')
-        if run('nft','list','table','inet',table,check=False):
+                    raise ValueError(f'{network} overlaps {a["local"]}/{a["prefixlen"]} on {link["ifname"]}. Tagged and untagged traffic can share {parent}, but overlapping connected IP networks in one routing table cannot safely be provisioned. Use the existing address or correct the prefix')
+        if not attached and run('nft','list','table','inet',table,check=False):
             raise ValueError('existing firewall table')
         tmp=root/(key+'.tmp')
         tmp.write_text(json.dumps(c))
         tmp.replace(path)
-    if not owned(dev,key):
+    if not attached and not owned(dev,key):
         if pathlib.Path('/sys/class/net',dev).exists():
             raise ValueError('refusing to modify foreign link '+dev)
         run('ip','link','add','link',parent,'name',dev,'type','vlan','id',str(tag))
         run('ip','link','set',dev,'alias','agcm:'+key)
     # On peer-set edits, replace only this firewall table atomically; the
     # physical link and its service address remain up.
-    have_table = bool(run('nft','list','table','inet',table,check=False))
-    if not have_table or previous != c:
+    have_table = not attached and bool(run('nft','list','table','inet',table,check=False))
+    if not attached and (not have_table or previous != c):
         replace = f'delete table inet {table}\n' if have_table else ''
         run('nft','-f','-',data=replace+f"""table inet {table} {{
 chain input {{
@@ -102,14 +142,20 @@ chain forward {{
     tmp=root/(key+'.tmp')
     tmp.write_text(json.dumps(c))
     tmp.replace(path)
-    run('ip','link','set',dev,'up')
-    if b['mode']=='static':
-        current = [a for l in json.loads(run('ip','-j','-4','addr','show','dev',dev)) for a in l.get('addr_info',[])]
+    if not attached:
+        run('ip','link','set',dev,'up')
+    if b['mode'] in ('static','attached'):
+        current = addresses(dev)
         if any(a['local']==addr and a['prefixlen']!=network.prefixlen for a in current):
             raise ValueError('service address has an incorrect prefix')
+        if attached and any(a['local']==addr and a.get('label')!=dev+':agcm' for a in current):
+            raise ValueError(f'{addr} on {dev} is not AGCM-owned; select Existing interface')
         if not any(a['local']==addr for a in current):
             run('arping','-D','-c','2','-w','3','-I',dev,addr)
-            run('ip','addr','add',prefix,'dev',dev)
+            args=['ip','addr','add',prefix,'dev',dev]
+            if attached:
+                args+=['label',dev+':agcm']
+            run(*args)
     elif b['mode']=='dhcp':
         if os.getenv('AGCM_CONTAINER'):
             raise ValueError('use an attached DHCP link in existing mode in Docker')

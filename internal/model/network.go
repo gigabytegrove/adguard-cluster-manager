@@ -49,6 +49,7 @@ func (s *State) PutNetwork(n ServiceNetwork) error {
  seen[ip]=true
  switch b.Mode{
  case "existing":if b.Parent!=""{return fmt.Errorf("existing links cannot have a managed parent")}
+ case "attached":if n.VLAN==0||!safeLink.MatchString(b.Parent)||b.Parent=="lo"||b.Parent==b.Interface||len(b.Interface)>10||!ip.Is4(){return fmt.Errorf("managed address on an existing VLAN requires an IPv4 tag, parent and interface name of at most 10 characters")}
  case "static","dhcp":if n.VLAN==0||!safeLink.MatchString(b.Parent)||b.Parent=="lo"||strings.HasPrefix(b.Parent,"agcm")||b.Interface!=fmt.Sprintf("agcm%d",n.VLAN)||!ip.Is4(){return fmt.Errorf("managed links require an IPv4 VLAN and valid parent")}
  default:return fmt.Errorf("invalid address method")
  }

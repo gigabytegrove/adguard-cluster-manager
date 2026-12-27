@@ -13,6 +13,7 @@ import { Filtering } from './pages/filtering'
 import { Clients } from './pages/clients'
 import { Security } from './pages/security'
 import { Resolvers } from './pages/resolvers'
+import { VLANsPage } from './pages/networks'
 import { VirtualIPs } from './pages/vips'
 import { Diagnostics } from './pages/diagnostics'
 import { History } from './pages/history'
@@ -21,7 +22,7 @@ import { Updates } from './pages/updates'
 import { Settings } from './pages/settings'
 
 const nav: [string, [string, string][]][] = [
-  ['Operate', [['/', 'Overview'], ['/cluster', 'Cluster'], ['/nodes', 'Nodes'], ['/queries', 'Live queries'], ['/sync', 'Synchronization']]],
+  ['Operate', [['/', 'Overview'], ['/cluster', 'Cluster'], ['/nodes', 'Nodes'], ['/networks', 'Networks & VLANs'], ['/queries', 'Live queries'], ['/sync', 'Synchronization']]],
   ['DNS policy', [['/records', 'DNS records'], ['/filtering', 'Filtering'], ['/clients', 'Clients'], ['/security', 'Security'], ['/resolvers', 'Resolvers'], ['/vips', 'Virtual IPs']]],
   ['Maintain', [['/diagnostics', 'Diagnostics'], ['/history', 'History'], ['/backups', 'Backups'], ['/updates', 'Updates'], ['/settings', 'Settings']]],
 ]
@@ -32,6 +33,7 @@ function route(path: string) {
     case '/': return <Overview />
     case '/cluster': return <Cluster />
     case '/nodes': return <Nodes />
+    case '/networks': return <VLANsPage />
     case '/queries': return <Queries />
     case '/sync': return <Sync />
     case '/records': return <Records />
@@ -182,3 +184,4 @@ const scrollers = () => { queued = 0; document.querySelectorAll<HTMLElement>('.o
 const later = () => { queued ||= requestAnimationFrame(scrollers) }
 new MutationObserver(later).observe(document.body, { childList: true, subtree: true }); addEventListener('resize', later)
 render(<App />, document.getElementById('app')!)
+

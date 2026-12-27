@@ -1,27 +1,32 @@
 import { Networks, NetworkEditor, newNetwork, linkReady, choices, describe } from './networks'
 import { canonicalIPv4CIDR } from './network-address'
 import { useState } from 'preact/hooks'
-import { Any, api, can, ms, useApi, when } from '../lib'
-import { Button, Check, confirmThen, Data, Dialog, Empty, Facts, Icon, Input, Missing, Notice, NumberInput, Page, Problem, Section, Select, State, toast, useAction } from '../ui'
+import { Any, api, can, ms, useApi, go, useLocation, when } from '../lib'
+import { Button, Check, confirmThen, Data, Dialog, Empty, Facts, Icon, Input, Link, Missing, Notice, NumberInput, Page, Problem, Section, Select, State, Tabs, toast, useAction } from '../ui'
 
 export function VirtualIPs() {
   const q = useApi<Any>('/vips', ['vip', 'cluster', 'status'], 15000)
+  const tabs:[string,string][]=[['addresses','Addresses'],['networks','Service networks'],['members','Eligible nodes'],['history','Failover history']]
+  const requested=useLocation().query.get('tab')||'addresses'
+  const tab=tabs.some(([k])=>k===requested)?requested:'addresses'
   const [e, setE] = useState<Any>(null)
   const [networkEdit, setNetworkEdit] = useState<Any>(null)
   const [created, setCreated] = useState<Any>(null)
   const d = q.data && {...q.data,networks:{...(created ? {[created.id]:created}:{}),...q.data.networks}}
   return <Page title="Virtual IPs" about="DNS addresses that move to another node when their holder fails. Give these addresses to your DHCP server, not the nodes' own."
     actions={can('admin') && q.data?.nodes.some((n: Any) => n.vipCapable) && <Button kind="primary" onClick={() => setE(draft(q.data))}>Add address</Button>}>
+    <Tabs tabs={tabs} value={tab} onChange={t=>go('/vips?tab='+t,true)}/>
     <Data q={q}>{d => {
       const name = Object.fromEntries(d.nodes.map((n: Any) => [n.id, n.name])), able = d.nodes.filter((n: Any) => n.vipCapable)
       const vname = Object.fromEntries(d.vips.map((v: Any) => [v.vip.id, v.vip.address.split('/')[0]]))
       return <>
-        <Networks d={d} reload={q.reload} add={()=>setNetworkEdit(newNetwork(d))} />
+        {tab==='networks'&&<><p class="mb-3"><Link to="/networks">Manage networks and VLAN interfaces independently</Link></p><Networks d={d} reload={q.reload} add={()=>setNetworkEdit(newNetwork(d))}/></>}
+        {tab==='addresses'&&<>
         {!d.vips.length && <div class="panel mb-6"><Empty>{able.length ? <>No virtual addresses yet. Add two or more independent service addresses from your network, reserved outside the DHCP pool. Each can move between eligible nodes.</> : <>No node can hold a virtual address. This needs Linux with Keepalived. Clients can still use the nodes' own addresses, for example two of them as first and second DNS server.</>}</Empty></div>}
-        {d.vips.map((x: Any) => <Vip key={x.vip.id} x={x} d={d} name={name} edit={() => setE(structuredClone(x.vip))} reload={q.reload} />)}
-        <Section title="Which nodes can take part" flush><table class="tbl"><thead><tr><th>Node</th><th>Virtual addresses</th><th>Fixed address</th></tr></thead><tbody>{d.nodes.map((n: Any) => <tr key={n.id}><td class="font-semibold">{n.name}</td><td>{n.vipCapable ? <State t={n.live?.vip.error ? 'bad' : 'ok'}>{n.live?.vip.error || 'Can hold them'}</State> : <State t="off">{n.vipReason || 'Not possible on this node'}</State>}</td><td class="mono">{n.clusterAddr.replace(/:\d+$/, '')}</td></tr>)}</tbody></table></Section>
-        <Section title="Failover history" flush about="“Without answer” is the time in which standby nodes measured no DNS reply on the address."><Missing items={d.events.missing} />{d.events.items.length ? <table class="tbl"><thead><tr><th>Time</th><th>Address</th><th>Event</th><th class="num">Without answer</th></tr></thead><tbody>{d.events.items.slice(0, 100).map((v: Any, i: number) => <tr key={i}><td>{when(v.ts, true)}</td><td class="mono">{vname[v.vip] ?? 'removed'}</td><td>{v.state === 'answering' ? `Answering again, seen from ${name[v.node]}` : `${name[v.node] ?? 'Former node'} ${{ master: 'took over', backup: 'stands by', fault: 'cannot serve', stop: 'stopped' }[v.state as string] ?? v.state}`}</td><td class="num">{v.ms ? ms(v.ms * 1000) : ''}</td></tr>)}</tbody></table> : <Empty>No changes of holder recorded.</Empty>}</Section>
-        <Section title="Networks"><p class="max-w-[46rem]">A virtual address only works between nodes in the same Layer 2 network, because it is announced with VRRP and ARP or neighbor messages. Add a separate address for each network. Nodes behind a router keep fixed addresses; use those as additional DNS servers, or announce a shared address with your own routing setup as described in the deployment guide. A takeover needs a few seconds, during which clients repeat their request or use their second server.</p></Section>
+        {d.vips.map((x: Any) => <Vip key={x.vip.id} x={x} d={d} name={name} edit={() => setE(structuredClone(x.vip))} reload={q.reload} />)} </>}
+        {tab==='members'&&<Section title="Which nodes can take part" flush><table class="tbl"><thead><tr><th>Node</th><th>Virtual addresses</th><th>Fixed address</th></tr></thead><tbody>{d.nodes.map((n: Any) => <tr key={n.id}><td class="font-semibold">{n.name}</td><td>{n.vipCapable ? <State t={n.live?.vip.error ? 'bad' : 'ok'}>{n.live?.vip.error || 'Can hold them'}</State> : <State t="off">{n.vipReason || 'Not possible on this node'}</State>}</td><td class="mono">{n.clusterAddr.replace(/:\d+$/, '')}</td></tr>)}</tbody></table></Section>}
+        {tab==='history'&&<Section title="Failover history" flush about="“Without answer” is the time in which standby nodes measured no DNS reply on the address."><Missing items={d.events.missing} />{d.events.items.length ? <table class="tbl"><thead><tr><th>Time</th><th>Address</th><th>Event</th><th class="num">Without answer</th></tr></thead><tbody>{d.events.items.slice(0, 100).map((v: Any, i: number) => <tr key={i}><td>{when(v.ts, true)}</td><td class="mono">{vname[v.vip] ?? 'removed'}</td><td>{v.state === 'answering' ? `Answering again, seen from ${name[v.node]}` : `${name[v.node] ?? 'Former node'} ${{ master: 'took over', backup: 'stands by', fault: 'cannot serve', stop: 'stopped' }[v.state as string] ?? v.state}`}</td><td class="num">{v.ms ? ms(v.ms * 1000) : ''}</td></tr>)}</tbody></table> : <Empty>No changes of holder recorded.</Empty>}</Section>}
+        {tab==='networks'&&<Section title="Networks"><p class="max-w-[46rem]">A virtual address only works between nodes in the same Layer 2 network, because it is announced with VRRP and ARP or neighbor messages. Add a separate address for each network. Nodes behind a router keep fixed addresses; use those as additional DNS servers, or announce a shared address with your own routing setup as described in the deployment guide. A takeover needs a few seconds, during which clients repeat their request or use their second server.</p></Section>}
       </>
     }}</Data>
     {e && !networkEdit && d && <Edit v={e} set={setE} d={d} addNetwork={()=>setNetworkEdit(newNetwork(d,e.address))} close={() => { setE(null); void q.reload() }} />}

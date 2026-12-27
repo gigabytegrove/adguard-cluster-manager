@@ -5,7 +5,7 @@ set -Eeuo pipefail
 umask 077
 ROOT=/root/builds/adguard-cluster-manager
 REPO=gigabytegrove/adguard-cluster-manager
-VERSION=1.0.5
+VERSION=1.0.6
 TAG=v$VERSION
 BUILDER=agcm-release-builder:go1.27.5
 SOURCE="$(git rev-parse --show-toplevel)"
@@ -51,7 +51,7 @@ docker run --rm \
     [[ "$(cat VERSION)" == "$VERSION" ]]
     go version; node --version; npm --version; nfpm --version; makensis -VERSION
     bash release.sh
-    node --test web/test/network-address.test.mjs
+    node --test web/test/*.test.mjs
     python3 docker/test_runtime.py
     AGCM_VLAN_LAB_OUTPUT=/output/fixtures go test ./internal/vip -run "^TestRenderVLANLab$" -count=1 -v
     cp -a "release/$VERSION/." /output/native/

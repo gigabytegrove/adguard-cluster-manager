@@ -184,6 +184,7 @@ func Normalize(raw json.RawMessage) (any, error) {
 	p.LocalRecords = rec
 	fs := []string{}
 	for _, s := range p.ForwardServers {
+        if !p.ForwardTLS && strings.Contains(s,"#") {return nil,fmt.Errorf("%q includes a TLS certificate name; remove it or enable TLS forwarding",s)}
 		v, err := server(s, p.ForwardTLS)
 		if err != nil {
 			return nil, err
@@ -514,3 +515,4 @@ func (m *Manager) Flush(ctx context.Context, name string) error {
 	_, err := m.ctl(ctx, "flush_zone", z)
 	return err
 }
+
