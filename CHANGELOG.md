@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.0.7
+
+- Prioritize available releases and affected nodes in a prominent update summary with release notes and a clear installation action.
+- Keep installation choices and optional OS maintenance in their own card. On-demand maintenance is not counted as a software release.
+- Show live rolling progress only while an update is running. Move installed versions and the most recent completed/stopped rollout into separate tabs.
+- Preserve per-step diagnostics, safe stop behavior, existing update permissions, sequencing and purple branding.
+- Distinguish unavailable release sources, unreachable nodes and externally managed updates from an up-to-date cluster.
+
 ## 1.0.6
 
 - New Networks & VLANs navigation and per-node Network & VLANs tab. Create a tagged child directly on a parent without creating a VIP first. Discover existing child tags and use or assign a fixed address to an existing externally managed VLAN.

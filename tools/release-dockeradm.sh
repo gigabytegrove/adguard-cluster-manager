@@ -5,7 +5,7 @@ set -Eeuo pipefail
 umask 077
 ROOT=/root/builds/adguard-cluster-manager
 REPO=gigabytegrove/adguard-cluster-manager
-VERSION=1.0.6
+VERSION=1.0.7
 TAG=v$VERSION
 BUILDER=agcm-release-builder:go1.27.5
 SOURCE="$(git rev-parse --show-toplevel)"
