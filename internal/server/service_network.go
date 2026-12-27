@@ -175,7 +175,12 @@ func reconcileLinks(ctx context.Context,in *vip.Input)(map[string]string,error){
  managed:=map[string]model.ServiceNetwork{}
  for id,n:=range in.Networks{if b,ok:=n.Links[in.Node];ok&&n.Enabled&&b.Mode!="existing"{managed[id]=n}}
  var issues []error
- if depErr:=serviceDependencies(ctx,managed,in.Node);depErr!=nil{
+ depErr:=serviceDependencies(ctx,managed,in.Node)
+ // A missing DHCP-only tool must not suppress healthy static VLANs. Let
+ // the controller report the failing DHCP network separately.
+ baseReady:=true
+ for _,cmd:=range []string{"python3","ip","nft","arping"}{if platform.Which(cmd)==""{baseReady=false}}
+ if depErr!=nil&&!baseReady{
   for id:=range managed{blocked[id]=depErr.Error()}
  } else if _,err:=os.Stat("/run/agcm-links");len(managed)>0||err==nil{
   data,err:=json.Marshal(managed)

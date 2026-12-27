@@ -220,10 +220,11 @@ func (a *App) balanceVIPPlacement(ctx context.Context) {
 		for _, m := range v.Members {
 			if maintenance[m.Node] || m.ActivateAfter > now { return false }
 			p, ok := a.peerState(m.Node)
-			if !ok || p.Live == nil || !p.Live.AGH.DNSOK || !p.Live.VIP.Supported || !p.Live.VIP.Running || p.Live.VIP.Error != "" || slices.Contains(p.Live.VIP.Duplicate, v.ID) {
+			if !ok || p.Live == nil || !p.Live.AGH.DNSOK || !p.Live.VIP.Supported || !p.Live.VIP.Running || slices.Contains(p.Live.VIP.Duplicate, v.ID) {
 				return false
 			}
-			if slices.Contains(p.Live.VIP.Owned, v.ID) { owners++ }
+			if p.Live.VIP.NetworkErrors[v.NetworkID]!=""||(p.Live.VIP.Error!=""&&len(p.Live.VIP.NetworkErrors)==0){return false}
+   if slices.Contains(p.Live.VIP.Owned, v.ID) { owners++ }
 		}
 		return owners == 1
 	})
