@@ -1,5 +1,6 @@
 """Only run in a disposable network namespace with --network none."""
 import json
+from pathlib import Path
 import os
 import subprocess
 import sys
@@ -34,7 +35,25 @@ assert '192.0.2.12/24' in ip('addr','show','dev','eth0')
 apply(state)
 assert 'agcm40' not in ip('link')
 assert '172.20.1.11/16' in ip('addr','show','dev','agcm30')
-assert 'agcm30' in call('nft','list','table','inet','agcm_0000000000000001').stdout
+table='agcm_0000000000000001'
+def rules():
+    return call('nft','-a','list','chain','inet',table,'input').stdout
+assert 'ip saddr 172.20.0.0/16 ip daddr 172.20.0.0/16 icmp type echo-request accept' in rules()
+# Emulate a pre-1.1.0 journal and firewall. Reconciliation must replace the
+# firewall even though the link, fixed address and peers have not changed.
+journal=Path('/run/agcm-links') / key
+old=json.loads(journal.read_text())
+del old['firewallVersion']
+journal.write_text(json.dumps(old))
+echo=next(line for line in rules().splitlines() if 'icmp type echo-request' in line)
+call('nft','delete','rule','inet',table,'input','handle',echo.rsplit(' ',1)[1])
+assert 'icmp type echo-request' not in rules()
+before=ip('-j','addr','show','dev','agcm30')
+apply(state)
+assert 'ip saddr 172.20.0.0/16 ip daddr 172.20.0.0/16 icmp type echo-request accept' in rules()
+assert ip('-j','addr','show','dev','agcm30')==before
+assert 'iifname "agcm30" drop' in rules()
+assert 'drop' in call('nft','list','chain','inet',table,'forward').stdout
 assert not ip('route','show','default')
 apply({})
 assert 'agcm30' not in ip('link')

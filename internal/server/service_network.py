@@ -72,7 +72,8 @@ def vlan_children(parent,tag):
 def config(n):
     b=n['links'][node]
     return dict(dev=b['interface'], link=b, cidr=n['cidr'], tag=n['vlan'],
-                peers=sorted(x['address'] for x in n['links'].values()))
+                peers=sorted(x['address'] for x in n['links'].values()),
+                firewallVersion=2)
 
 def ensure(key,c):
     b=c['link']
@@ -131,6 +132,7 @@ chain input {{
  iifname "{dev}" ip saddr {{ {peers} }} ip protocol 112 ip ttl 255 accept
  iifname "{dev}" ip saddr {network} ip daddr {network} udp dport 53 accept
  iifname "{dev}" ip saddr {network} ip daddr {network} tcp dport 53 accept
+ iifname "{dev}" ip saddr {network} ip daddr {network} icmp type echo-request accept
  iifname "{dev}" drop
 }}
 chain forward {{

@@ -8,6 +8,7 @@
 - Policy-bound VIP memberships, automatic admission, manual placement validation and application acknowledgement before explicitly assigned members can serve.
 - Policy selection and management, guided readiness checklist and clearer DNS configuration labels while preserving the existing design.
 - Require all members to support policies before activation; block unsupported in-app downgrades after activation. See [DNS policies](docs/POLICIES.md).
+- Permit subnet-local IPv4 ping to managed VLAN addresses and VIPs; atomically refresh previously installed managed VLAN firewall rules without reconfiguring links.
 - Candidate verification is not live production qualification.
 
 ## 1.0.7
