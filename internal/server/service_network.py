@@ -5,15 +5,14 @@ import os
 import pathlib
 import re
 import subprocess
+import shutil
 import sys
 
 root = pathlib.Path('/run/agcm-links')
 root.mkdir(mode=0o700, exist_ok=True)
 node = sys.argv[1]
 desired = json.load(sys.stdin)
-if os.getenv('AGCM_NETWORK')=='host':
-    sys.exit('host mode requires existing interfaces')
-errors = []
+errors = {}
 
 def run(*argv, data=None, check=True):
     return subprocess.run(argv, input=data, text=True, stdout=subprocess.PIPE,
@@ -57,6 +56,7 @@ def ensure(key,c):
     table='agcm_'+key[4:]
     if os.getenv('AGCM_NETWORK')=='host' or (b['mode']=='dhcp' and os.getenv('AGCM_CONTAINER')):
         raise ValueError('host mode requires an existing link')
+    previous = json.loads(path.read_text()) if path.exists() else None
     if not path.exists():
         if pathlib.Path('/sys/class/net',dev).exists():
             raise ValueError('interface already exists, use existing mode')
@@ -75,10 +75,16 @@ def ensure(key,c):
         tmp.write_text(json.dumps(c))
         tmp.replace(path)
     if not owned(dev,key):
+        if pathlib.Path('/sys/class/net',dev).exists():
+            raise ValueError('refusing to modify foreign link '+dev)
         run('ip','link','add','link',parent,'name',dev,'type','vlan','id',str(tag))
         run('ip','link','set',dev,'alias','agcm:'+key)
-    if not run('nft','list','table','inet',table,check=False):
-        run('nft','-f','-',data=f"""table inet {table} {{
+    # On peer-set edits, replace only this firewall table atomically; the
+    # physical link and its service address remain up.
+    have_table = bool(run('nft','list','table','inet',table,check=False))
+    if not have_table or previous != c:
+        replace = f'delete table inet {table}\n' if have_table else ''
+        run('nft','-f','-',data=replace+f"""table inet {table} {{
 chain input {{
  type filter hook input priority -10; policy accept;
  iifname "{dev}" udp sport 67 udp dport 68 accept
@@ -93,9 +99,15 @@ chain forward {{
  oifname "{dev}" drop
 }}
 }}"""+'\n')
+    tmp=root/(key+'.tmp')
+    tmp.write_text(json.dumps(c))
+    tmp.replace(path)
     run('ip','link','set',dev,'up')
     if b['mode']=='static':
-        if not any(a['local']==addr for l in json.loads(run('ip','-j','-4','addr','show','dev',dev)) for a in l['addr_info']):
+        current = [a for l in json.loads(run('ip','-j','-4','addr','show','dev',dev)) for a in l.get('addr_info',[])]
+        if any(a['local']==addr and a['prefixlen']!=network.prefixlen for a in current):
+            raise ValueError('service address has an incorrect prefix')
+        if not any(a['local']==addr for a in current):
             run('arping','-D','-c','2','-w','3','-I',dev,addr)
             run('ip','addr','add',prefix,'dev',dev)
     elif b['mode']=='dhcp':
@@ -118,24 +130,30 @@ deconfig|nak) ip addr del {prefix} dev {dev} 2>/dev/null || true ;;
 esac
 """)
             hook.chmod(0o700)
-            run('systemd-run','--collect','--unit='+unit,'/usr/bin/busybox','udhcpc','-f','-a','-i',dev,'-s',str(hook))
+            run('systemd-run','--collect','--unit='+unit,shutil.which('busybox') or '/usr/bin/busybox','udhcpc','-f','-a','-i',dev,'-s',str(hook))
 
 for path in root.glob('net_*'):
     if not re.fullmatch('net_[0-9a-f]{16}',path.name):
         continue
     try:
-        if path.name not in desired or json.loads(path.read_text())!=config(desired[path.name]):
+        if path.name not in desired:
             clean(path)
+        else:
+            old, new = json.loads(path.read_text()), config(desired[path.name])
+            if any(old[k]!=new[k] for k in ('dev','link','cidr','tag')):
+                clean(path)
     except Exception as e:
-        errors.append(str(e))
+        errors[path.name]=str(e)
 for key,n in desired.items():
     try:
         if not re.fullmatch('net_[0-9a-f]{16}',key):
             raise ValueError('invalid network identifier')
-        if (root/key).exists() and json.loads((root/key).read_text())!=config(n):
-            raise ValueError('previous network still active')
+        if key in errors:
+            continue
         ensure(key,config(n))
     except Exception as e:
-        errors.append(key+' '+str(e))
+        errors[key]=str(e)
 if errors:
-    sys.exit('\n'.join(errors))
+    print(json.dumps(errors))
+    sys.exit(1)
+

@@ -4,6 +4,7 @@ package platform
 import (
 	"bytes"
 	"context"
+ "encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -76,6 +77,10 @@ type IfaceAddr struct {
 	Prefix    string `json:"prefix"`
 	MAC       string `json:"mac"`
 	Up        bool   `json:"up"`
+ Kind string `json:"kind,omitempty"`
+ Parent string `json:"parent,omitempty"`
+ VLAN int `json:"vlan,omitempty"`
+ Managed bool `json:"managed,omitempty"`
 }
 
 func Addresses() []IfaceAddr {
@@ -93,7 +98,7 @@ func Addresses() []IfaceAddr {
 				continue
 			}
 			ones, _ := n.Mask.Size()
-			out = append(out, IfaceAddr{i.Name, n.IP.String(), fmt.Sprintf("%s/%d", n.IP, ones), i.HardwareAddr.String(), i.Flags&net.FlagUp != 0})
+			out = append(out, IfaceAddr{Interface:i.Name, Address:n.IP.String(), Prefix:fmt.Sprintf("%s/%d", n.IP, ones), MAC:i.HardwareAddr.String(), Up:i.Flags&net.FlagUp != 0})
 		}
  if before==len(out){out=append(out,IfaceAddr{Interface:i.Name,MAC:i.HardwareAddr.String(),Up:i.Flags&net.FlagUp!=0})}
  }
@@ -208,4 +213,23 @@ func Which(names ...string) string {
 		}
 	}
 	return ""
+}
+
+// DescribeInterfaces enriches inventory without making address checks depend on iproute2.
+func DescribeInterfaces(ctx context.Context, addrs []IfaceAddr) []IfaceAddr {
+ if runtime.GOOS!="linux" {return addrs}
+ out,err:=Run(ctx,"ip","-j","-d","link","show");if err!=nil{return addrs}
+ var links []struct{
+  Name string `json:"ifname"`; Index int `json:"ifindex"`; Parent string `json:"link"`; ParentIndex int `json:"link_index"`; Alias string `json:"ifalias"`
+  Info struct{Kind string `json:"info_kind"`; Data struct{ID int `json:"id"`} `json:"info_data"`} `json:"linkinfo"`
+ }
+ if json.Unmarshal([]byte(out),&links)!=nil{return addrs}
+ names:=map[int]string{};for _,l:=range links{names[l.Index]=l.Name}
+ for i:=range addrs{for _,l:=range links{if l.Name==addrs[i].Interface{
+  addrs[i].Kind=l.Info.Kind;addrs[i].Parent=l.Parent
+  if l.Parent==""&&l.ParentIndex!=0{addrs[i].Parent=names[l.ParentIndex]}
+  if l.Info.Kind=="vlan"{addrs[i].VLAN=l.Info.Data.ID}
+  addrs[i].Managed=strings.HasPrefix(l.Alias,"agcm:")
+ }}}
+ return addrs
 }

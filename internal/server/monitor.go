@@ -1,6 +1,7 @@
 package server
 
 import (
+ "maps"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -56,7 +57,8 @@ type VIPLive struct {
 	Running   bool     `json:"running"`
 	Error     string   `json:"error,omitempty"`
 	Owned     []string `json:"owned"`
-	Duplicate []string `json:"duplicate"` // addresses answered by unexpected hardware
+	NetworkErrors map[string]string `json:"networkErrors,omitempty"`
+ Duplicate []string `json:"duplicate"` // addresses answered by unexpected hardware
 }
 
 // Live is a point-in-time report by a node about itself.
@@ -97,7 +99,7 @@ func (a *App) collect(ctx context.Context, full bool) *Live {
 	prev := a.live.Load()
 	l := &Live{Node: a.Cfg.NodeID, TS: time.Now().UnixMilli(), Version: brand.Version, OS: runtime.GOOS, Arch: platform.Arch(), Distro: platform.OSRelease().Name, Go: runtime.Version(), Started: started.UnixMilli()}
 	l.System = telemetry.ReadSystem(ctx, a.Paths.Data)
-	l.Interfaces = platform.Addresses()
+	l.Interfaces = platform.DescribeInterfaces(ctx, platform.Addresses())
 	l.ClockKnown, l.ClockSynced = platform.ClockSynced()
 	if a.Cfg.AGH.URL != "" {
 		g := AGHLive{Container: a.Cfg.AGH.Container, URL: a.Cfg.AGH.URL}
@@ -575,6 +577,7 @@ var vipState struct {
 	err  string
 	dup  []string
 	last map[string]string
+ networkErrors map[string]string
 }
 
 func (a *App) vipLive(ctx context.Context) VIPLive {
@@ -589,8 +592,9 @@ func (a *App) vipLive(ctx context.Context) VIPLive {
 			all = append(all, *x)
 		}
 	})
-	for _, x := range all {
-		if a.vip.Owned(x) {
+	lclInterfaces:=platform.Addresses()
+ for _, x := range all {
+		if localVIPOwned(x,a.Cfg.NodeID,lclInterfaces) {
 			v.Owned = append(v.Owned, x.ID)
 		}
 	}
@@ -599,6 +603,7 @@ func (a *App) vipLive(ctx context.Context) VIPLive {
 	}
 	vipState.Lock()
 	v.Error = vipState.err
+ v.NetworkErrors = maps.Clone(vipState.networkErrors)
 	v.Duplicate = append(v.Duplicate, vipState.dup...)
 	vipState.Unlock()
 	return v
@@ -674,11 +679,13 @@ func (a *App) vipLoop(ctx context.Context) {
 			if !mine {
 				in.VIPs = nil
 			}
-			linkErr:=reconcileLinks(c,&in)
- err:=errors.Join(linkErr,a.vip.Apply(c,in))
+			networkErrors,linkErr:=reconcileLinks(c,&in)
+ invalidErr:=in.IsolateInvalidServiceVIPs()
+ err:=errors.Join(linkErr,invalidErr,a.vip.Apply(c,in))
 			cancel()
 			vipState.Lock()
 			vipState.err = errText(err)
+ vipState.networkErrors = networkErrors
 			vipState.Unlock()
 			if err != nil {
 				if fails++; fails == 2 {
@@ -709,6 +716,7 @@ func (a *App) vipLoop(ctx context.Context) {
 			if !v.Enabled || !slices.ContainsFunc(v.Members, func(m model.VIPMember) bool { return m.Node == a.Cfg.NodeID }) {
 				continue
 			}
+            if v.NetworkID!="" && serviceAddressReady(in.Networks[v.NetworkID],in.Node,platform.Addresses())!=nil {delete(probe,v.ID);continue}
 			t0 := time.Now()
 			ip, _ := netip.ParsePrefix(v.Address)
 			c, cancel := context.WithTimeout(ctx, 1200*time.Millisecond)
@@ -755,11 +763,11 @@ func (a *App) probeDuplicates(vs []model.VIP) {
 		if err != nil {
 			continue
 		}
-		if a.vip.Owned(v) && len(macs) > 0 || len(macs) > 1 {
+		if localVIPOwned(v,a.Cfg.NodeID,platform.Addresses()) && len(macs) > 0 || len(macs) > 1 {
 			// Look twice: an address in transit may answer from two places for a moment.
 			time.Sleep(3 * time.Second)
 			macs, _ = platform.ProbeARP(v.Members[i].Interface, p.Addr(), 600*time.Millisecond)
-			if a.vip.Owned(v) && len(macs) > 0 || len(macs) > 1 {
+			if localVIPOwned(v,a.Cfg.NodeID,platform.Addresses()) && len(macs) > 0 || len(macs) > 1 {
 				sort.Strings(macs)
 				dup = append(dup, v.ID)
 				vipState.Lock()
@@ -830,3 +838,4 @@ func (a *App) joinedWithin(id string, d time.Duration) (yes bool) {
 	})
 	return
 }
+

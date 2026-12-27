@@ -86,6 +86,7 @@ func (a *App) registerRPC() {
 			}
 			return x, nil
 		}),
+        "network.check": handle(func(ctx context.Context,_ string,q serviceCheckRequest)(any,error){return a.checkService(ctx,q),nil}),
 		"queries": handle(func(ctx context.Context, _ string, f store.QueryFilter) (any, error) { return a.DB.Queries(ctx, f) }),
 		"events": handle(func(ctx context.Context, _ string, p page) (any, error) {
 			es, err := a.DB.Events(ctx, p.Class, p.Before, p.Limit)
@@ -436,3 +437,4 @@ func (a *App) diagnose(ctx context.Context) []Check {
 	add("System", "Local database", pf(a.DB.Integrity(ctx) == "ok"), fmt.Sprintf("%.1f MB", float64(a.DB.Size())/1e6), 0)
 	return out
 }
+

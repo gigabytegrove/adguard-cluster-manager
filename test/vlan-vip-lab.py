@@ -1,0 +1,180 @@
+"""Run only in a disposable Docker container with --network none.
+Uses the Keepalived configurations exported by the real Go renderer.
+A minimal DNS fixture serves the actual AGCM health helper over UDP and TCP.
+No physical host NIC, production VLAN, or DNS node is touched.
+"""
+import ipaddress
+import json
+import os
+from pathlib import Path
+import socket
+import socketserver
+import struct
+import subprocess
+import sys
+import threading
+import time
+
+ROOT = Path('/tmp/agcm-lab')
+NODES = ['a', 'b', 'c']
+VIPS = ['192.0.2.2','192.0.2.3','172.20.0.2','172.20.0.3']
+
+def answer(data):
+    # One standard A question; answer with the AGCM local-health fixture IP.
+    pos = 12
+    while pos < len(data) and data[pos]:
+        pos += 1 + data[pos]
+    end = pos + 5
+    if len(data) < end:
+        return b''
+    return (data[:2] + struct.pack('!HHHHH', 0x8180, 1, 1, 0, 0) +
+            data[12:end] + b'\xc0\x0c' + struct.pack('!HHIH',1,1,1,4) +
+            socket.inet_aton('127.0.0.53'))
+
+class UDP(socketserver.BaseRequestHandler):
+    def handle(self):
+        data, sock = self.request
+        reply = answer(data)
+        if reply:
+            sock.sendto(reply,self.client_address)
+
+class TCP(socketserver.StreamRequestHandler):
+    def handle(self):
+        size = self.rfile.read(2)
+        if len(size) != 2:
+            return
+        reply = answer(self.rfile.read(struct.unpack('!H',size)[0]))
+        if reply:
+            self.wfile.write(struct.pack('!H',len(reply))+reply)
+
+class UDPS(socketserver.ThreadingUDPServer):
+    allow_reuse_address = True
+class TCPS(socketserver.ThreadingTCPServer):
+    allow_reuse_address = True
+
+if len(sys.argv)>1 and sys.argv[1]=='dns':
+    with UDPS(('0.0.0.0',53),UDP) as udp, TCPS(('0.0.0.0',53),TCP) as tcp:
+        threading.Thread(target=udp.serve_forever,daemon=True).start()
+        tcp.serve_forever()
+    sys.exit()
+
+def run(*args, check=True):
+    r=subprocess.run(args,text=True,capture_output=True,timeout=15)
+    if check and r.returncode:
+        raise RuntimeError(f'{args}: {r.stderr}\n{r.stdout}')
+    return r.stdout
+def ip(*args):
+    return run('ip',*args)
+def ns(n,*args):
+    return run('ip','netns','exec',n,*args)
+def start(n,*args):
+    log=(ROOT/(n+'-'+Path(args[0]).name+'.log')).open('a')
+    p=subprocess.Popen(['ip','netns','exec',n,*args],stdout=log,stderr=log)
+    log.close()
+    return p
+def owners(address):
+    result=[]
+    for n in NODES:
+        for link in json.loads(ns(n,'ip','-j','-4','addr','show')):
+            if any(a['local']==address for a in link.get('addr_info',[])):
+                assert link['ifname']==('agcm30' if address.startswith('172.') else 'ens18'), (address,n,link)
+                result.append(n)
+    return result
+def wait_owners(expected=None,excluded=None):
+    until=time.monotonic()+25
+    last={}
+    while time.monotonic()<until:
+        last={v:owners(v) for v in VIPS}
+        if all(len(x)==1 for x in last.values()) and (expected is None or all(last[k]==[v] for k,v in expected.items())) and (excluded is None or all(excluded not in last[k] for k in VIPS[2:])):
+            time.sleep(2)
+            stable={v:owners(v) for v in VIPS}
+            if stable==last:
+                return last
+        time.sleep(.5)
+    raise RuntimeError(f'VIP ownership did not converge: {last}')
+def clients():
+    for v in VIPS:
+        client='smart' if v.startswith('172.') else 'lan'
+        for transport in ['+notcp','+tcp']:
+            r=ns(client,'dig',transport,'+short','+time=2','+tries=1','@'+v,'check.agcm-health.internal','A')
+            assert r.strip()=='127.0.0.53',(client,v,transport,r)
+
+if os.getenv('AGCM_TEST')!='disposable':
+    raise SystemExit('disposable test only')
+assert {l['ifname'] for l in json.loads(ip('-j','link','show'))}=={'lo'}
+assert not ip('netns','list').strip()
+ROOT.mkdir(mode=0o700)
+processes=[]
+keep={}
+dns={}
+try:
+    ip('link','add','trunk','type','bridge')
+    ip('link','set','trunk','up')
+    for i,n in enumerate(NODES+['lan','smart']):
+        ip('netns','add',n)
+        ip('link','add','p'+n,'type','veth','peer','name','q'+n)
+        ip('link','set','p'+n,'master','trunk')
+        ip('link','set','p'+n,'up')
+        ip('link','set','q'+n,'netns',n)
+        ns(n,'ip','link','set','q'+n,'name','ens18')
+        ns(n,'ip','link','set','lo','up')
+        ns(n,'ip','link','set','ens18','up')
+        if n!='smart':
+            ns(n,'ip','addr','add',f'192.0.2.{11+i}/24','dev','ens18')
+        if n!='lan':
+            ns(n,'ip','link','add','link','ens18','name','agcm30','type','vlan','id','30')
+            ns(n,'ip','link','set','agcm30','up')
+            ns(n,'ip','addr','add',f'172.20.1.{11+i}/16','dev','agcm30')
+        assert not ns(n,'ip','route','show','default')
+    for n in NODES:
+        work=ROOT/n
+        (work/'vrrp').mkdir(parents=True)
+        for f in ['maintenance']+['yield_vip_lab'+str(i) for i in range(4)]:
+            (work/'vrrp'/f).write_text('0\n')
+        config=Path('/fixtures')/(n+'.conf')
+        dns[n]=start(n,sys.executable,__file__,'dns')
+        processes.append(dns[n])
+        ns(n,'keepalived','--config-test','--use-file='+str(config))
+        # Separate PID files, while each process has its own network namespace.
+        keep[n]=start(n,'keepalived','--dont-fork','--vrrp','--log-console','--use-file='+str(config),'--pid='+str(work/'keepalived.pid'),'--vrrp_pid='+str(work/'vrrp.pid'))
+        processes.append(keep[n])
+    first=wait_owners({v:("a" if i%2==0 else "b") for i,v in enumerate(VIPS)})
+    clients()
+    print('PASS: four independent VIPs, actual Keepalived, UDP and TCP DNS',first,flush=True)
+    assert not ns('smart','ip','route','show','default')
+    assert not ns('lan','ip','route','show','default')
+    # All service connectivity disappears from one owner; management VIPs
+    # must stay where they were and both tagged VIPs remain reachable.
+    victim=first['172.20.0.2'][0]
+    ns(victim,'ip','link','set','agcm30','down')
+    after=wait_owners({v:first[v][0] for v in VIPS[:2]},excluded=victim)
+    assert after['172.20.0.2']!=[victim],after
+    clients()
+    print('PASS: VLAN failure did not move management VIPs',after,flush=True)
+    ns(victim,'ip','link','set','agcm30','up')
+    wait_owners({v:first[v][0] for v in VIPS})
+    # DNS process failure on one owner must transfer its VIPs.
+    victim=after['192.0.2.2'][0]
+    dns[victim].terminate()
+    dns[victim].wait(timeout=5)
+    deadline=time.monotonic()+25
+    while time.monotonic()<deadline:
+        last={v:owners(v) for v in VIPS}
+        if all(len(x)==1 and victim not in x for x in last.values()):
+            break
+        time.sleep(.5)
+    else:
+        raise RuntimeError(f'DNS failover did not converge: {last}')
+    clients()
+    print('PASS: DNS failure transferred service addresses',last,flush=True)
+finally:
+    for p in processes:
+        if p.poll() is None:
+            p.terminate()
+    for p in processes:
+        try:p.wait(timeout=4)
+        except subprocess.TimeoutExpired:p.kill()
+    for n in NODES+['lan','smart']:
+        run('ip','netns','delete',n,check=False)
+    for f in sorted(ROOT.glob('*.log')):
+        print(f'=== {f.name} ===\n'+f.read_text()[-7000:])

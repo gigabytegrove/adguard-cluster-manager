@@ -2,6 +2,7 @@
 package consensus
 
 import (
+ "strings"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -500,7 +501,7 @@ func apply(s *model.State, c Command) (any, error) {
 			return nil, err
 		}
 		for _, v := range s.VIPs {
-			if v.ID != p.ID && v.Address == p.Address {
+			if v.ID != p.ID && strings.SplitN(v.Address, "/", 2)[0] == strings.SplitN(p.Address, "/", 2)[0] {
 				return nil, errors.New("that virtual address is already configured")
 			}
 			if v.ID != p.ID && v.NetworkID==p.NetworkID && v.VRID == p.VRID {
@@ -686,3 +687,4 @@ func commit(s *model.State, c Command, changes map[string]json.RawMessage, msg, 
 	}
 	return true
 }
+

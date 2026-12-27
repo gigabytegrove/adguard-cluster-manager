@@ -24,7 +24,7 @@ for driver in macvlan ipvlan; do
      docker exec "$id" adguard-cluster-manager setup-code >/dev/null 2>&1; then ok=1;break;fi
    sleep 2
   done
-  if (( !ok ));then echo "Failed $driver boot $pass";docker inspect -f '{{.State.Status}} {{.State.Error}}' "$id";exit 1;fi
+  if (( !ok ));then echo "Failed $driver boot $pass";docker inspect -f '{{.State.Status}} {{.State.Error}}' "$id";docker logs "$id" 2>&1 || true;exit 1;fi
   if ((pass==1));then
     docker exec "$id" touch /state/restart-check
     docker restart -t 40 "$id" >/dev/null
@@ -35,3 +35,4 @@ for driver in macvlan ipvlan; do
  cleanup
  trap - EXIT
 done
+

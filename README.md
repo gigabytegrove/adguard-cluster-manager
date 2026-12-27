@@ -4,7 +4,7 @@
 
 <h1 align="center">AdGuard Cluster Manager</h1>
 
-[Service networks, VLANs, Docker installation and qualification status for 1.0.4](docs/SERVICE-NETWORKS.md)
+[Service networks, VLANs, Docker installation and qualification status for 1.0.5](docs/SERVICE-NETWORKS.md)
 
 <p align="center"><strong>One DNS cluster. Shared policy. Floating addresses.</strong><br>
 Manage independent AdGuard Home servers as one high-availability DNS service, without a centralized runtime dependency.</p>
@@ -155,3 +155,4 @@ AdGuard Cluster Manager is an independent [Gigabyte Grove](https://github.com/gi
 The project orchestrates official [AdGuard Home](https://github.com/AdguardTeam/AdGuardHome), [Unbound](https://nlnetlabs.nl/projects/unbound/about/) and [Keepalived](https://www.keepalived.org/) components on supported platforms. It is not affiliated with or endorsed by AdGuard.
 
 AdGuard Cluster Manager is distributed under the [MIT License](LICENSE). See [third-party notices](THIRD_PARTY_NOTICES.md) for dependency licensing and attribution.
+

@@ -25,13 +25,17 @@ func main() {
 	case "check":
 		f := flag.NewFlagSet("check", flag.ExitOnError)
 		addr, name := f.String("addr", "127.0.0.1:53", "AdGuard Home address"), f.String("name", "", "name to resolve when the managed resolver is absent")
-		_ = f.Parse(os.Args[2:])
+		both := f.Bool("both",false,"require both UDP and TCP DNS")
+        _ = f.Parse(os.Args[2:])
 		c, cancel := context.WithTimeout(context.Background(), 2500*time.Millisecond)
 		defer cancel()
 		if err := dnsprobe.Health(c, *addr, *name); err != nil {
 			fmt.Fprintln(os.Stderr, err)
 			os.Exit(1)
 		}
+        if *both {
+            if err := dnsprobe.HealthProtocol(c,*addr,*name,"tcp"); err != nil {fmt.Fprintln(os.Stderr,err);os.Exit(1)}
+        }
 	case "reach":
 		f := flag.NewFlagSet("reach", flag.ExitOnError)
 		list := f.String("servers", "", "comma-separated DNS servers")
@@ -65,3 +69,4 @@ func main() {
 		os.Exit(2)
 	}
 }
+

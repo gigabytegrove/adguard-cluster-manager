@@ -1,4 +1,5 @@
-import { describe } from './networks'
+import { describe,linkReady } from './networks'
+import { containsIPv4 } from './network-address'
 import type { ComponentChildren } from 'preact'
 import { useEffect, useRef, useState } from 'preact/hooks'
 import { Any, api, can, ms, num, pct, plural, useApi, when } from '../lib'
@@ -8,18 +9,26 @@ import { eventTone, FlowMap, syncWords, totalsOf } from './shared'
 const SLOTS = 60, STEP = 2000
 
 // useLive counts real queries from the merged stream in two-second slots.
-function useLive() {
-  const [v, set] = useState<{ all: number[]; blocked: number[]; rate: Record<string, number> } | null>(null)
-  const cur = useRef<{ a: number; b: number; n: Record<string, number> }>({ a: 0, b: 0, n: {} })
+function useLive(networks: Any) {
+  const nets=useRef(networks); nets.current=networks
+  const [v, set] = useState<{ all: number[]; blocked: number[]; rate: Record<string, number>; subnet: Record<string,{queries:number;blocked:number;clients:number}> } | null>(null)
+  const cur = useRef<{ a: number; b: number; n: Record<string, number>; rows: Map<string,{queries:number;blocked:number}> }>({ a: 0, b: 0, n: {}, rows:new Map() })
   useEffect(() => {
-    let last: { a: number; b: number; n: Record<string, number> }[] = Array.from({ length: SLOTS }, () => ({ a: 0, b: 0, n: {} }))
+    let last: { a: number; b: number; n: Record<string, number>; rows: Map<string,{queries:number;blocked:number}> }[] = Array.from({ length: SLOTS }, () => ({ a: 0, b: 0, n: {}, rows:new Map() }))
     const es = new EventSource('/api/v1/queries/stream')
-    es.addEventListener('query', e => { const q = JSON.parse((e as MessageEvent).data), c = cur.current; c.a++; if (q.decision === 'blocked') c.b++; c.n[q.node] = (c.n[q.node] ?? 0) + 1 })
+    es.addEventListener('query', e => { const q = JSON.parse((e as MessageEvent).data), c = cur.current; c.a++; if (q.decision === 'blocked') c.b++; c.n[q.node] = (c.n[q.node] ?? 0) + 1; const k=q.client||''; const key=c.rows.has(k)||c.rows.size<10000?k:''; const row=c.rows.get(key)??{queries:0,blocked:0};row.queries++;if(q.decision==='blocked')row.blocked++;c.rows.set(key,row) })
     const push = () => {
-      last = [...last.slice(1), cur.current]; cur.current = { a: 0, b: 0, n: {} }
+      last = [...last.slice(1), cur.current]; cur.current = { a: 0, b: 0, n: {}, rows:new Map() }
       const rate: Record<string, number> = {}
       for (const s of last.slice(-10)) for (const [k, n] of Object.entries(s.n)) rate[k] = (rate[k] ?? 0) + n / (10 * STEP / 1000)
-      set({ all: last.map(s => s.a), blocked: last.map(s => s.b), rate })
+      const groups: Record<string,{queries:number;blocked:number;clients:Set<string>}> = {}
+      for(const s of last) for(const [client,row] of s.rows) {
+        const n=Object.values(nets.current??{}).find((n:Any)=>containsIPv4(n.cidr,client)) as Any
+        const k=n?.id||'unknown', g=groups[k]??={queries:0,blocked:0,clients:new Set<string>()}
+        g.queries+=row.queries;g.blocked+=row.blocked;if(client)g.clients.add(client)
+      }
+      const subnet=Object.fromEntries(Object.entries(groups).map(([k,g])=>[k,{queries:g.queries,blocked:g.blocked,clients:g.clients.size}]))
+      set({ all: last.map(s => s.a), blocked: last.map(s => s.b), rate,subnet })
     }
     push()
     const t = setInterval(push, STEP)
@@ -53,7 +62,7 @@ function Top({ title, rows, total, color, to, empty }: { title: string; rows: [s
 export function Overview() {
   const q = useApi<Any>('/overview', ['cluster', 'config', 'sync', 'status', 'vip', 'event', 'update'], 30000)
   const cfg = useApi<Any>('/config', ['config'])
-  const live = useLive()
+  const live = useLive(q.data?.networks)
   const prot = cfg.data?.sections.protection
   const flip = () => { const on = !prot.value.enabled; const run = async () => { await api('POST', '/config', { base: { protection: prot.revision }, changes: { protection: { enabled: on } }, message: on ? 'Protection switched on' : 'Protection switched off' }); await cfg.reload(); toast(on ? 'Protection is on again' : 'Protection is off on all nodes', on ? 'ok' : 'warn') }; on ? run().catch(e => toast(e.message, 'bad')) : confirmThen({ title: 'Switch protection off on all nodes?', body: 'Ads, malware and blocked services become reachable until you switch it on again.', action: 'Switch off', danger: true, run }) }
   return <Page title="Overview" actions={prot && <div class={'flex items-center gap-3 rounded-lg border pl-4 pr-2 py-1.5 ' + (prot.value.enabled ? 'bg-tint border-accent/30' : 'bg-errtint border-err/40')}><State t={prot.value.enabled ? 'ok' : 'bad'}>{prot.value.enabled ? 'Protection is on' : 'Protection is off'}</State>{can('operator') && <Button small onClick={flip}>{prot.value.enabled ? 'Turn off' : 'Turn on'}</Button>}</div>}><Data q={q}>{d => {
@@ -71,6 +80,16 @@ export function Overview() {
       <Section title="DNS service addresses" actions={<Link to="/vips">Manage addresses</Link>} flush>
         {d.vips.length ? <table class="tbl"><thead><tr><th>Floating address</th><th>Current owner</th><th>Eligible members</th><th>State</th></tr></thead><tbody>{d.vips.map((x: Any) => <tr key={x.vip.id}><td class="mono font-semibold"><Link to="/vips">{x.vip.address.split('/')[0]}</Link><span class="block hint">{[x.vip.name,describe(d.networks?.[x.vip.networkId])].filter(Boolean).join(" · ")}</span></td><td>{x.owners.map((id: string) => d.nodes.find((n: Any) => n.id === id)?.name ?? id).join(', ') || 'None'}</td><td>{x.vip.members.length}{x.vip.autoMembers ? ' · automatic' : ''}</td><td><State t={!x.vip.enabled ? 'off' : x.owners.length === 1 && !x.duplicate ? 'ok' : 'bad'}>{!x.vip.enabled ? 'Disabled' : x.owners.length === 1 && !x.duplicate ? 'Assigned' : x.owners.length > 1 || x.duplicate ? 'Conflicting ownership' : 'Unassigned'}</State></td></tr>)}</tbody></table> : <p class="px-5 py-4 text-dim">No floating addresses configured. <Link to="/vips">Add DNS service addresses</Link> on your network.</p>}
       </Section>
+      {Object.keys(d.networks??{}).length>0 && <Section title="Service network activity" about="Last two minutes of received query events (up to 10,000 distinct client addresses per two-second slot; excess clients are counted as unknown), classified by current IPv4 client subnet. Unknown includes unconfigured subnets, IPv6 and unavailable client addresses; this is not ingress-interface or historical attribution." flush>
+        <div class="overflow-x-auto"><table class="tbl"><thead><tr><th>Service network</th><th>Fixed links ready</th><th>VIPs assigned</th><th class="num">Queries</th><th class="num">Blocked</th><th class="num">Clients</th></tr></thead><tbody>
+        {Object.values(d.networks).map((n:Any)=>{
+          const links=Object.entries(n.links), ready=links.filter(([id,b])=>linkReady(d.nodes.find((node:Any)=>node.id===id),n,b)).length
+          const vips=d.vips.filter((v:Any)=>v.vip.networkId===n.id&&v.vip.enabled), stat=live?.subnet[n.id]
+          return <tr key={n.id}><td><Link to="/vips">{describe(n)}</Link></td><td>{ready}/{links.length}</td><td>{vips.filter((v:Any)=>v.owners.length===1&&!v.duplicate).length}/{vips.length}</td><td class="num">{stat?.queries??0}</td><td class="num">{stat?.blocked??0}</td><td class="num">{stat?.clients??0}</td></tr>
+        })}
+        <tr><td>Unknown / other subnet</td><td>–</td><td>–</td><td class="num">{live?.subnet.unknown?.queries??0}</td><td class="num">{live?.subnet.unknown?.blocked??0}</td><td class="num">{live?.subnet.unknown?.clients??0}</td></tr>
+        </tbody></table></div>
+      </Section>}
       <div class="grid grid-cols-2 xl:grid-cols-4 gap-3 sm:gap-4 mb-6">
         <Stat icon="/queries" label="DNS requests" value={num(t.queries)} sub={period} data={series('dns_queries')} color="var(--chart)" to="/queries" />
         <Stat icon="block" label="Blocked" value={num(t.blocked)} sub={`${pct(t.blocked, t.queries)} of all requests`} data={series('blocked_filtering')} color="var(--chart2)" to="/queries" />
@@ -101,3 +120,4 @@ export function EventTable({ items, empty, names, brief }: { items: Any[]; empty
   if (!items.length) return <p class="px-5 py-6 text-dim">{empty}</p>
   return <table class="tbl"><tbody>{items.map(e => <tr key={e.id}><td class="!pr-0 whitespace-nowrap text-dim w-px">{when(e.ts)}</td><td><State t={eventTone(e.severity)}><span class="text-ink">{e.title}</span></State>{e.detail && <p class={'hint pl-[1.5rem] [overflow-wrap:anywhere] ' + (brief ? 'line-clamp-1' : '')} title={brief ? e.detail : undefined}>{e.detail}</p>}</td>{names && <td class="whitespace-nowrap">{names[e.node] ?? (Object.keys(names).length ? 'Former node' : '')}</td>}</tr>)}</tbody></table>
 }
+

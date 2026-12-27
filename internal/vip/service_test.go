@@ -14,10 +14,11 @@ func TestServicePeersAndHealth(t *testing.T){
  if err:=in.validateService();err!=nil{t.Fatal(err)}
  k:=Keepalived{Helper:"/usr/bin/agcm-dnscheck"}
  conf:=k.Render(in)
- for _,s:=range []string{"interface eth1","unicast_src_ip 172.20.1.21","172.20.1.22","check --addr 172.20.1.21:53","172.20.0.2/16 dev eth1"}{if !strings.Contains(conf,s){t.Fatalf("missing %s in %s",s,conf)}}
+ for _,s:=range []string{"interface eth1","unicast_src_ip 172.20.1.21","172.20.1.22","check --both --addr 172.20.1.21:53","172.20.0.2/16 dev eth1"}{if !strings.Contains(conf,s){t.Fatalf("missing %s in %s",s,conf)}}
  if strings.Contains(conf,"192.168.0."){t.Fatal("management peer leaked")}
  for _,ip:=range []string{"","192.168.0.251","172.20.1.21","172.20.0.2"}{
  n.Links["b"]=model.ServiceLink{Interface:"v30",Address:ip}
  if in.validateService()==nil{t.Errorf("accepted %q",ip)}
  }
 }
+

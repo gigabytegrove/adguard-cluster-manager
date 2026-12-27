@@ -75,4 +75,6 @@ jobs:
         env: {GH_TOKEN: "${{ github.token }}", GH_REPO: "${{ github.repository }}"}
         run: |
           d=release/${GITHUB_REF_NAME#v}; n=$d/RELEASE_NOTES.md; [ -f $n ] || echo "See CHANGELOG.md" > $n
+          if gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then echo "Release already exists; preserving local qualification artifacts"; exit 0; fi
           gh release create "$GITHUB_REF_NAME" --draft --verify-tag --title "$GITHUB_REF_NAME" --notes-file $n $(ls $d/* | grep -v RELEASE_NOTES)
+

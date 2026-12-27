@@ -1039,7 +1039,7 @@ func (a *App) apiRoutes(public func(string, handler), need func(string, string, 
 	// Virtual addresses.
 	need(V,"GET /networks",func(_ http.ResponseWriter,r *http.Request)(any,error){return a.serviceNetworks(),nil})
  need(A,"PUT /networks/{id}",func(_ http.ResponseWriter,r *http.Request)(any,error){
- if !a.networkReady(){return nil,fail(409,"Upgrade all nodes to 1.0.4 before changing service networks")}
+ if !a.networkReady(){return nil,fail(409,"Upgrade all nodes to 1.0.5 before changing service networks")}
  n,err:=body[model.ServiceNetwork](r)
  if err!=nil{return nil,err}
  n.ID=r.PathValue("id")
@@ -1048,7 +1048,7 @@ func (a *App) apiRoutes(public func(string, handler), need func(string, string, 
  return M{"id":n.ID},err
  })
  need(A,"DELETE /networks/{id}",func(_ http.ResponseWriter,r *http.Request)(any,error){
- if !a.networkReady(){return nil,fail(409,"Upgrade all nodes to 1.0.4")}
+ if !a.networkReady(){return nil,fail(409,"Upgrade all nodes to 1.0.5")}
  _,err:=a.propose(r.Context(),"network.delete",principalOf(r).who(),consensus.Key{ID:r.PathValue("id")})
  return okay,err
  })
@@ -1067,13 +1067,20 @@ func (a *App) apiRoutes(public func(string, handler), need func(string, string, 
 			return nil, err
 		}
 		v.ID = r.PathValue("id")
-		if v.ID == "new" {
+        creating := v.ID == "new"
+		if creating {
 			v.ID = secret.ID("vip")
 		} else if len(v.ID) != 20 || !strings.HasPrefix(v.ID, "vip_") {
 			return nil, consensus.ErrNotFound
 		}
 		nodes := map[string]*model.Node{}
+        var networks map[string]model.ServiceNetwork
+        var old model.VIP
+        var groups []model.VIP
 		a.read(func(s *model.State) {
+            networks = snapshotNetworks(s)
+            if x := s.VIPs[v.ID]; x != nil { old = cloneVIP(*x) }
+            for _, x := range s.VIPs { groups = append(groups, cloneVIP(*x)) }
 			for k, n := range s.Nodes {
 				x := *n
 				nodes[k] = &x
@@ -1082,13 +1089,17 @@ func (a *App) apiRoutes(public func(string, handler), need func(string, string, 
 		if v.AutoMembers && !a.autoVIPReady() {
 			return nil, fail(409, "Update all cluster nodes before enabling automatic virtual address membership.")
 		}
+        if err = prepareServiceVIP(&v, old, networks, nodes, groups, creating); err != nil { return nil, err }
 		if err = vip.Validate(&v, nodes); err != nil {
 			return nil, err
 		}
-		if v.NetworkID!=""&&!a.networkReady(){return nil,fail(409,"Upgrade all nodes to 1.0.4")}
+		if v.NetworkID!=""&&!a.networkReady(){return nil,fail(409,"Upgrade all nodes to 1.0.5")}
  if err = a.vipFits(v); err != nil {
 			return nil, err
 		}
+        if v.NetworkID != "" && v.Enabled && (!old.Enabled || old.NetworkID != v.NetworkID || old.Address != v.Address || !sameVIPBindings(old.Members,v.Members)) {
+            if err = a.verifyServiceVIP(r.Context(),v); err != nil { return nil,err }
+        }
 		_, err = a.propose(r.Context(), "vip.put", principalOf(r).who(), v)
 		return M{"id": v.ID}, err
 	})
@@ -1414,35 +1425,38 @@ func (a *App) newEnrollToken(ctx context.Context, w who, minutes int, role strin
 	return map[string]any{"token": encodeToken(b), "id": t.ID, "expiresAt": t.ExpiresAt}, err
 }
 
-// vipFits refuses addresses that could not work on the chosen interfaces.
+// vipFits checks actual interface inventory. Service VIPs are never compared
+// with management addresses. Disabled service VIPs may be staged while links
+// are being provisioned.
 func (a *App) vipFits(v model.VIP) error {
-	network:=a.serviceNetworks()[v.NetworkID]
- if v.NetworkID!=""{if err:=network.CheckVIP(v);err!=nil{return err};if !v.Enabled{return nil}}
+ network := a.serviceNetworks()[v.NetworkID]
+ if v.NetworkID != "" {
+  if err := network.CheckVIP(v); err != nil { return err }
+  if !v.Enabled { return nil }
+ }
  _, want, err := net.ParseCIDR(v.Address)
-	if err != nil {
-		return err
-	}
-	ip := strings.SplitN(v.Address, "/", 2)[0]
-	for _, m := range v.Members {
-		p, ok := a.peerState(m.Node)
-		if !ok || p.Live==nil {
- if v.NetworkID!=""{return fmt.Errorf("cannot verify service interface on %s",a.nodeName(m.Node))}
- continue // validated by the node itself when it returns
-		}
-		on := false
-		for _, i := range p.Live.Interfaces {
-			if x := net.ParseIP(i.Address); i.Interface == m.Interface && x != nil && want.Contains(x) && (v.NetworkID==""||i.Up&&i.Address==network.Links[m.Node].Address) {
-				on = true
-			}
-			if i.Address == ip && !slices.Contains(p.Live.VIP.Owned, v.ID) {
-				return fmt.Errorf("%s already uses %s as its own address", a.nodeName(m.Node), ip)
-			}
-		}
-		if !on {
-			return fmt.Errorf("%s is not on the same network as interface %s of %s. Virtual addresses only work within one Layer 2 network", v.Address, m.Interface, a.nodeName(m.Node))
-		}
-	}
-	return nil
+ if err != nil { return err }
+ ip := strings.SplitN(v.Address, "/", 2)[0]
+ for _, m := range v.Members {
+  p, ok := a.peerState(m.Node)
+  if !ok || p.Live == nil {
+   if v.NetworkID != "" { return fmt.Errorf("%s: service interface status is unavailable; retry when the node returns, or save this VIP disabled",a.nodeName(m.Node)) }
+   continue
+  }
+  on := false
+  for _, i := range p.Live.Interfaces {
+   if x := net.ParseIP(i.Address); i.Interface == m.Interface && x != nil && want.Contains(x) && i.Up { on = true }
+   if i.Address == ip && (!slices.Contains(p.Live.VIP.Owned, v.ID) || i.Interface != m.Interface) {
+    return fmt.Errorf("%s already uses %s as its own address",a.nodeName(m.Node),ip)
+   }
+  }
+  if v.NetworkID != "" {
+   if err := serviceAddressReady(network,m.Node,p.Live.Interfaces);err != nil {return fmt.Errorf("%s: %w",a.nodeName(m.Node),err)}
+  } else if !on {
+   return fmt.Errorf("%s is not on interface %s of %s. For another subnet or VLAN, create or select a service network and assign its node interfaces first",v.Address,m.Interface,a.nodeName(m.Node))
+  }
+ }
+ return nil
 }
 
 // moveVIP performs a controlled failover to a healthy member.
@@ -1458,7 +1472,7 @@ func (a *App) moveVIP(ctx context.Context, w who, id, to string) (any, error) {
 		return nil, consensus.ErrNotFound
 	}
 	p, ok := a.peerState(to)
-	if !ok || !p.Live.AGH.DNSOK {
+	if !ok || p.Live == nil || !p.Live.AGH.DNSOK {
 		return nil, fail(409, "That node is not answering DNS")
 	}
 	maint := false
@@ -1466,6 +1480,11 @@ func (a *App) moveVIP(ctx context.Context, w who, id, to string) (any, error) {
 	if maint {
 		return nil, fail(409, "That node is in maintenance mode")
 	}
+    if v.NetworkID != "" {
+        var result serviceCheck
+        if err := a.call(ctx,to,"network.check",serviceCheckRequest{ID:v.NetworkID},&result);err != nil {return nil,err}
+        if !result.Ready {return nil,fail(409,result.Error)}
+    }
 	if err := vip.Prefer(&v, to); err != nil {
 		return nil, err
 	}
@@ -1742,3 +1761,4 @@ func (a *App) followPeer(ctx context.Context, id string, each func(store.Query),
 		each(q)
 	}
 }
+

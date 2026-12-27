@@ -82,11 +82,16 @@ func HealthName() string {
 // from Unbound through AdGuard Home and needs no Internet access. Otherwise the
 // fallback name is resolved normally.
 func Health(ctx context.Context, server, fallback string) error {
+    return HealthProtocol(ctx,server,fallback,"udp")
+}
+
+// HealthProtocol verifies a particular transport on the configured DNS address.
+func HealthProtocol(ctx context.Context, server, fallback, network string) error {
 	name, want := HealthName(), brand.HealthAnswer
 	if fallback != "" {
 		name, want = fallback, ""
 	}
-	r := Query(ctx, server, name, "A", "udp", false)
+	r := Query(ctx, server, name, "A", network, false)
 	switch {
 	case r.Error != "":
 		return errors.New(r.Error)
@@ -99,3 +104,4 @@ func Health(ctx context.Context, server, fallback string) error {
 	}
 	return nil
 }
+

@@ -199,8 +199,8 @@ func (k *Keepalived) Render(in Input) string {
 			continue
 		}
 		if v.NetworkID!=""{
- _,port,e:=net.SplitHostPort(in.CheckAddr);if e!=nil{port="53"}
- w("vrrp_script dns_%s {\n  script \"%s check --addr %s%s\"\n  interval %d\n  timeout 3\n  rise %d\n  fall %d\n  init_fail\n}",n,k.Helper,net.JoinHostPort(in.addresses(v)[in.Node],port),fb,v.CheckSeconds,v.Rise,v.Fall)
+ port:="53"
+ w("vrrp_script dns_%s {\n  script \"%s check --both --addr %s%s\"\n  interval %d\n  timeout 3\n  rise %d\n  fall %d\n  init_fail\n}",n,k.Helper,net.JoinHostPort(in.addresses(v)[in.Node],port),fb,v.CheckSeconds,v.Rise,v.Fall)
  }
  w("track_file yield_%s {\n  file \"%s\"\n  weight -254\n  init_file 0\n}", n, k.file("yield_"+n))
 		w("vrrp_instance %s {\n  state BACKUP\n  interface %s\n  virtual_router_id %d\n  priority %d\n  advert_int %g", n, m.Interface, v.VRID, m.Priority, float64(v.AdvertMs)/1000)
@@ -417,6 +417,18 @@ func New(p platform.Paths) Backend {
 	return k
 }
 
+// IsolateInvalidServiceVIPs prevents a malformed service group from preventing
+// reconciliation of valid management and other service groups.
+func (in *Input) IsolateInvalidServiceVIPs() error {
+ var errs []error
+ for i,v:=range in.VIPs{
+  if v.NetworkID==""||!v.Enabled{continue}
+  only:=*in;only.VIPs=[]model.VIP{v}
+  if err:=only.validateService();err!=nil{in.VIPs[i].Enabled=false;errs=append(errs,err)}
+ }
+ return errors.Join(errs...)
+}
+
 func(in Input)addresses(v model.VIP)map[string]string{
  if v.NetworkID==""{return in.PeerIP}
  out:=map[string]string{}
@@ -439,3 +451,4 @@ func(in Input)validateService()error{
  }
  return nil
 }
+

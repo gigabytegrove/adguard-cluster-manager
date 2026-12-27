@@ -125,6 +125,12 @@ func (a *App) includeVIPMembers(ctx context.Context) {
 			if iface == "" {
 				continue
 			}
+            if v.NetworkID!="" {
+                var result serviceCheck
+                req:=serviceCheckRequest{ID:v.NetworkID}
+                for _,m:=range v.Members{req.Peers=append(req.Peers,m.Node)}
+                if err:=a.call(ctx,n.ID,"network.check",req,&result);err!=nil||!result.Ready{continue}
+            }
 			member := model.VIPMember{Node: n.ID, Interface: iface}
 			check := v
 			check.Members = append(slices.Clone(v.Members), member)
@@ -226,3 +232,4 @@ func (a *App) balanceVIPPlacement(ctx context.Context) {
 		a.Log.Warn("automatic virtual address placement will be retried", "vip", v.ID, "error", err)
 	}
 }
+
