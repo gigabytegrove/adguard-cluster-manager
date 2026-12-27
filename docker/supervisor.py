@@ -4,6 +4,7 @@ import json
 import os
 from pathlib import Path
 import shlex
+import shutil
 import signal
 import socket
 import subprocess
@@ -100,7 +101,14 @@ def run():
         if p.is_symlink() and p.readlink()==dest:
             continue
         if p==units and p.exists() and not p.is_symlink():
-            p.rename('/etc/systemd/vendor-units')
+            vendor = Path('/etc/systemd/vendor-units')
+            shutil.copytree(
+                p,
+                vendor,
+                symlinks=True,
+                dirs_exist_ok=True,
+            )
+            shutil.rmtree(p)
         if p.exists():
             p.rmdir()
         p.symlink_to(dest)
