@@ -6,7 +6,7 @@ import { Overridden, SaveBar, useSection } from './config'
 export function Filtering() {
   const tab = useLocation().query.get('tab') ?? 'blocklists'
   const act = useAction()
-  return <Page title="Filtering" about="What the cluster blocks and allows. Changes apply to every node." actions={can('operator') && <Button busy={act.busy} onClick={() => void act.run(async () => { const r = await api<Any[]>('POST', '/filters/refresh', {}); const bad = r.filter(x => !x.ok); toast(bad.length ? 'Not refreshed on ' + bad.map(b => b.name).join(', ') : 'Lists are up to date on every node', bad.length ? 'warn' : 'ok') })}>Update lists now</Button>}>
+  return <Page title="Filtering" about="What the cluster blocks and allows. Changes apply to every node in this policy." actions={can('operator') && <Button busy={act.busy} onClick={() => void act.run(async () => { const r = await api<Any[]>('POST', '/filters/refresh', {}); const bad = r.filter(x => !x.ok); toast(bad.length ? 'Not refreshed on ' + bad.map(b => b.name).join(', ') : 'Lists are up to date on every node in this policy', bad.length ? 'warn' : 'ok') })}>Update lists now</Button>}>
     <Tabs value={tab} onChange={t => go('/filtering?tab=' + t, true)} tabs={[['blocklists', 'Blocklists'], ['allowlists', 'Allowlists'], ['rules', 'Custom rules'], ['services', 'Blocked services'], ['safety', 'Safe browsing'], ['policy', 'DNS policy'], ['test', 'Test a domain']]} />
     <Problem text={act.error} />
     {(tab === 'blocklists' || tab === 'allowlists') && <Lists key={tab} kind={tab} />}
@@ -33,7 +33,7 @@ function Lists({ kind }: { kind: string }) {
         const old = have.map((x: Any) => x.x.last_updated).filter(Boolean).sort()[0]
         return <tr key={l.url}><td><b class="font-semibold">{l.name}</b><div class="hint mono">{l.url}</div></td><td class="num">{have.length ? num(Math.max(...have.map((x: Any) => x.x.rules_count))) : 'unknown'}</td><td>{old ? when(old) : l.enabled ? 'not yet' : ''}</td>
           <td>{!l.enabled ? <State t="off">Off</State> : bad.length ? <State t="warn">Not loaded on {bad.map((x: Any) => x.name).join(', ')}</State> : <State t="ok">On</State>}</td>
-          <td class="num whitespace-nowrap">{op && <><Button small disabled={s.busy} onClick={() => { const run = async () => { if (!await save(s.value!.map((x, k) => k === i ? { ...x, enabled: !x.enabled } : x), `${l.enabled ? 'Switched off' : 'Switched on'} ${l.name}`)) throw new Error('Reload the page and try again.') }; if (l.enabled || white) void run().catch(e => toast(e.message, 'bad')); else confirmThen({ title: 'Enable ' + l.name + '?', body: 'This activates the entire list across every node. It may block critical services; review its purpose in the catalog before enabling.', action: 'Enable across cluster', danger: true, run }) }}>{l.enabled ? 'Turn off' : 'Turn on'}</Button> <Button small kind="quiet" aria-label={'Delete ' + l.name} onClick={() => confirmThen({ title: `Delete ${l.name}?`, body: 'Every node stops using this list.', action: 'Delete', danger: true, run: async () => { if (!await save(s.value!.filter((_, k) => k !== i), `Deleted list ${l.name}`, 'Deleted')) throw new Error('Reload the page and try again.') } })}><Icon n="trash" /></Button></>}</td></tr>
+          <td class="num whitespace-nowrap">{op && <><Button small disabled={s.busy} onClick={() => { const run = async () => { if (!await save(s.value!.map((x, k) => k === i ? { ...x, enabled: !x.enabled } : x), `${l.enabled ? 'Switched off' : 'Switched on'} ${l.name}`)) throw new Error('Reload the page and try again.') }; if (l.enabled || white) void run().catch(e => toast(e.message, 'bad')); else confirmThen({ title: 'Enable ' + l.name + '?', body: 'This activates the entire list across every node in this policy. It may block critical services; review its purpose in the catalog before enabling.', action: 'Enable across cluster', danger: true, run }) }}>{l.enabled ? 'Turn off' : 'Turn on'}</Button> <Button small kind="quiet" aria-label={'Delete ' + l.name} onClick={() => confirmThen({ title: `Delete ${l.name}?`, body: 'Every node stops using this list.', action: 'Delete', danger: true, run: async () => { if (!await save(s.value!.filter((_, k) => k !== i), `Deleted list ${l.name}`, 'Deleted')) throw new Error('Reload the page and try again.') } })}><Icon n="trash" /></Button></>}</td></tr>
       })}</tbody></table> : <Empty>{white ? 'No allowlists. Single exceptions are easier to keep as custom rules.' : 'Nothing is blocked by a list yet. Start with one general list from the catalog.'}</Empty>}
     </Section>
     {!white && <Engine />}
@@ -52,9 +52,9 @@ function AddList({ e, setE, s, kind }: Any) {
   }
   return <Dialog title={review ? 'Confirm custom blocklist' : white ? 'Add allowlist' : 'Add blocklist'} onClose={() => !s.busy && setE(null)} footer={<>
     <Button disabled={s.busy} onClick={() => review ? setReview(false) : setE(null)}>{review ? 'Back' : 'Cancel'}</Button>
-    {review ? <Button kind="danger" busy={s.busy} onClick={add}>Confirm and enable cluster-wide</Button> : r && !r.duplicateOf ? <Button kind="primary" busy={s.busy} onClick={() => white ? void add() : setReview(true)}>Add for all nodes</Button> : <Button kind="primary" busy={act.busy} disabled={!e.url} onClick={() => void act.run(async () => setR(await api('POST', '/filters/validate', { url: e.url.trim() })))}>Check list</Button>}
+    {review ? <Button kind="danger" busy={s.busy} onClick={add}>Confirm and enable policy-wide</Button> : r && !r.duplicateOf ? <Button kind="primary" busy={s.busy} onClick={() => white ? void add() : setReview(true)}>Add for all nodes in this policy</Button> : <Button kind="primary" busy={act.busy} disabled={!e.url} onClick={() => void act.run(async () => setR(await api('POST', '/filters/validate', { url: e.url.trim() })))}>Check list</Button>}
   </>}>
-    {review ? <Notice t={r.broadRules ? 'bad' : 'warn'} title={r.broadRules ? 'Potentially disruptive rules detected' : 'Unclassified external blocklist'}>This list will apply to every node. {r.broadRules ? 'It contains broad blocking rules that may prevent critical DNS resolution or access to major services.' : 'Its compatibility has not been established. It may block legitimate sites, devices or services.'} Confirm only if you intend to accept this risk.</Notice> : <>
+    {review ? <Notice t={r.broadRules ? 'bad' : 'warn'} title={r.broadRules ? 'Potentially disruptive rules detected' : 'Unclassified external blocklist'}>This list will apply to every node in this policy. {r.broadRules ? 'It contains broad blocking rules that may prevent critical DNS resolution or access to major services.' : 'Its compatibility has not been established. It may block legitimate sites, devices or services.'} Confirm only if you intend to accept this risk.</Notice> : <>
       <Input label="Web address" mono disabled={act.busy} value={e.url} onChange={(url: string) => { setR(null); setE({ ...e, url }) }} placeholder="https://" autofocus />
       <Input label="Name" hint="Leave empty to use the list's own title." value={e.name} onChange={(name: string) => setE({ ...e, name })} />
     </>}
@@ -81,11 +81,11 @@ function Presets({ s, onClose }: Any) {
   }
   return <Dialog title={review ? 'Confirm potentially disruptive blocklists' : 'Blocklist catalog'} wide onClose={() => !s.busy && onClose()} footer={<>
     <Button disabled={s.busy} onClick={() => review ? setReview(false) : onClose()}>{review ? 'Back to catalog' : 'Cancel'}</Button>
-    <Button kind={review ? 'danger' : 'primary'} busy={s.busy} disabled={!picked.length} onClick={() => !review && risky.length ? setReview(true) : void add()}>{review ? 'Confirm and enable cluster-wide' : picked.length ? 'Add ' + plural(picked.length, 'list') : 'Add selected lists'}</Button>
+    <Button kind={review ? 'danger' : 'primary'} busy={s.busy} disabled={!picked.length} onClick={() => !review && risky.length ? setReview(true) : void add()}>{review ? 'Confirm and enable policy-wide' : picked.length ? 'Add ' + plural(picked.length, 'list') : 'Add selected lists'}</Button>
   </>}>
     <Problem text={s.error} />
     {review ? <>
-      <Notice t="bad" title="These lists may disrupt access to legitimate services">All selected lists will be enabled on every node. DNS, login, VPNs, streaming or device features may be affected. Make sure you can access this manager and restore filtering if necessary.</Notice>
+      <Notice t="bad" title="These lists may disrupt access to legitimate services">All selected lists will be enabled on every node in this policy. DNS, login, VPNs, streaming or device features may be affected. Make sure you can access this manager and restore filtering if necessary.</Notice>
       {risky.map(p => <div key={p.id} class="border-b border-line pb-3"><b>{p.name}</b><p class="hint">{p.reason}</p></div>)}
       <p>{plural(picked.length, 'list')} will be activated across the cluster.</p>
     </> : <Data q={q}>{d => <>
@@ -115,7 +115,7 @@ function Engine() {
   const s = useSection('filtering'), p = useSection('protection')
   const hours: [string, string][] = [['0', 'Never'], ['1', 'Every hour'], ['12', 'Every 12 hours'], ['24', 'Every day'], ['72', 'Every 3 days'], ['168', 'Every week']]
   return <Section title="Filtering engine"><Data q={s.q}>{() => s.value && p.value && <>
-    <div class="grid sm:grid-cols-2 gap-4"><Check label="Protection" hint="The main switch. When off, nothing is blocked on any node." checked={p.value.enabled} disabled={!can('operator') || p.busy} onChange={v => v ? void p.save({ enabled: true }, 'Protection switched on') : confirmThen({ title: 'Switch protection off on all nodes?', body: 'Ads, malware and blocked services become reachable until you switch it on again.', action: 'Switch off', danger: true, run: async () => { await p.save({ enabled: false }, 'Protection switched off') } })} />
+    <div class="grid sm:grid-cols-2 gap-4"><Check label="Protection" hint="The main switch. When off, nothing is blocked on any node in this policy." checked={p.value.enabled} disabled={!can('operator') || p.busy} onChange={v => v ? void p.save({ enabled: true }, 'Protection switched on') : confirmThen({ title: 'Switch protection off on all nodes in this policy?', body: 'Ads, malware and blocked services become reachable until you switch it on again.', action: 'Switch off', danger: true, run: async () => { await p.save({ enabled: false }, 'Protection switched off') } })} />
       <Check label="Use lists and custom rules" checked={s.value.enabled} onChange={enabled => s.set({ ...s.value, enabled })} />
       <Select label="Update lists" value={String(s.value.interval)} onChange={v => s.set({ ...s.value, interval: Number(v) })} options={hours.some(h => h[0] === String(s.value.interval)) ? hours : [...hours, [String(s.value.interval), `Every ${s.value.interval} hours`]]} /></div><SaveBar s={s} /></>}</Data></Section>
 }
@@ -127,11 +127,11 @@ function Rules() {
       <div class="hint grid gap-2 content-start"><p><span class="mono text-ink">||ads.example.com^</span><br />block a domain and everything below it</p><p><span class="mono text-ink">@@||example.com^</span><br />always allow it</p><p><span class="mono text-ink">||example.com^$client=Tablet</span><br />block it for one client</p><p><span class="mono text-ink">||example.com^$dnstype=AAAA</span><br />block one record type</p><p><span class="mono text-ink">! note</span><br />a comment</p></div></div><SaveBar s={s} /></Section>}</Data>
 }
 
-export function Classify({ domain, onDone }: { domain: string; onDone: () => void }) {
-  const s = useSection<string[]>('rules')
+export function Classify({ domain, policy, onDone }: { domain: string; policy: string; onDone: () => void }) {
+  const s = useSection<string[]>('rules', policy)
   if (!domain || !s.value) return null
   const add = async (r: string, m: string) => { if (s.value!.includes(r)) { toast('That rule already exists', 'off'); return } if (await s.save([...s.value!.filter(x => x !== (r.startsWith('@@') ? r.slice(2) : '@@' + r)), r], m)) onDone() }
-  return <div><div class="flex flex-wrap gap-2"><Button busy={s.busy} onClick={() => void add(`||${domain}^`, `Blocked ${domain}`)}>Block on all nodes</Button><Button busy={s.busy} onClick={() => void add(`@@||${domain}^`, `Allowed ${domain}`)}>Allow on all nodes</Button></div>{s.error && <p class="text-err mt-2">{s.error}</p>}</div>
+  return <div><p class="hint mb-2">Current DNS policy: {s.q.data?.policyName}</p><div class="flex flex-wrap gap-2"><Button busy={s.busy} disabled={s.stale} onClick={() => void add(`||${domain}^`, `Blocked ${domain}`)}>Block on all nodes in this policy</Button><Button busy={s.busy} disabled={s.stale} onClick={() => void add(`@@||${domain}^`, `Allowed ${domain}`)}>Allow on all nodes in this policy</Button></div>{s.error && <p class="text-err mt-2">{s.error}</p>}</div>
 }
 
 const zones = (() => { try { return Intl.supportedValuesOf('timeZone') } catch { return ['UTC'] } })()

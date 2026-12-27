@@ -5,7 +5,7 @@ import { Overridden, useSection } from './config'
 
 export function Records() {
   const tab = useLocation().query.get('tab') ?? 'rewrites'
-  return <Page title="DNS records" about="Names that the cluster answers itself, the same on every node.">
+  return <Page title="DNS records" about="Names that the cluster answers itself, the same on every node in this policy.">
     <Tabs value={tab} onChange={t => go('/records?tab=' + t, true)} tabs={[['rewrites', 'Rewrites'], ['records', 'Other record types']]} />
     {tab === 'rewrites' ? <Rewrites /> : <Local />}
   </Page>
@@ -29,7 +29,7 @@ function Rewrites() {
         : <Empty>No rewrites yet. Add one to give a device a name, for example nas.lan with the answer 192.168.0.10.</Empty>}
     </Section>
     {op && <Check label="Answer rewrites" hint="Turn this off to suspend all rewrites without deleting them." checked={s.value.enabled} disabled={s.busy} onChange={v => void s.save({ ...s.value, enabled: v }, v ? 'Rewrites switched on' : 'Rewrites switched off')} />}
-    {e && <Dialog title={e.i === undefined ? 'Add rewrite' : 'Edit rewrite'} onClose={() => setE(null)} footer={<><Button onClick={() => setE(null)}>Cancel</Button><Button kind="primary" busy={s.busy} disabled={!e.domain || !e.answer} onClick={() => void put()}>Save for all nodes</Button></>}>
+    {e && <Dialog title={e.i === undefined ? 'Add rewrite' : 'Edit rewrite'} onClose={() => setE(null)} footer={<><Button onClick={() => setE(null)}>Cancel</Button><Button kind="primary" busy={s.busy} disabled={!e.domain || !e.answer} onClick={() => void put()}>Save for this policy</Button></>}>
       <Problem text={s.error} /><Input label="Domain" mono value={e.domain} onChange={domain => setE({ ...e, domain })} placeholder="nas.lan" autofocus /><Input label="Answer" mono hint="An IPv4 address, an IPv6 address, or another domain name. Enter A or AAAA to keep the normal answer for that record type." value={e.answer} onChange={answer => setE({ ...e, answer })} placeholder="192.168.0.10" /><Check label="Active" checked={e.enabled} onChange={enabled => setE({ ...e, enabled })} /></Dialog>}
   </>}</Data>
 }
@@ -46,7 +46,7 @@ function Local() {
     <Section title="Other record types" flush about="Mail, service, text and reverse records, answered by the managed resolver. They only work where AdGuard Home uses that resolver." actions={op && <Button kind="primary" onClick={() => setE({ name: '', type: 'TXT', ttl: 300, value: '' })}>Add record</Button>}>
       {s.value.localRecords.length ? <table class="tbl"><thead><tr><th>Name</th><th>Type</th><th>Value</th><th class="num">TTL</th><th></th></tr></thead><tbody>{s.value.localRecords.map((r: Any, i: number) => <tr key={i}><td class="mono">{r.name}</td><td>{r.type}</td><td class="mono">{r.value}</td><td class="num">{r.ttl} s</td><td class="num whitespace-nowrap">{op && <><Button small kind="quiet" aria-label={'Edit ' + r.name} onClick={() => setE({ ...r, i })}><Icon n="edit" /></Button><Button small kind="quiet" aria-label={'Delete ' + r.name} onClick={() => confirmThen({ title: `Delete this ${r.type} record?`, body: r.name, action: 'Delete', danger: true, run: async () => { if (!await save(s.value.localRecords.filter((_: Any, k: number) => k !== i), `Deleted ${r.type} record ${r.name}`)) throw new Error('Reload the page and try again.') } })}><Icon n="trash" /></Button></>}</td></tr>)}</tbody></table> : <Empty>No records yet. For ordinary names and addresses, use a rewrite instead.</Empty>}
     </Section>
-    {e && <Dialog title={e.i === undefined ? 'Add record' : 'Edit record'} onClose={() => setE(null)} footer={<><Button onClick={() => setE(null)}>Cancel</Button><Button kind="primary" busy={s.busy} disabled={!e.name || !e.value} onClick={async () => { const l = [...s.value.localRecords], { i, ...r } = e; if (i === undefined) l.push(r); else l[i] = r; if (await save(l, `Saved ${r.type} record ${r.name}`)) setE(null) }}>Save for all nodes</Button></>}>
+    {e && <Dialog title={e.i === undefined ? 'Add record' : 'Edit record'} onClose={() => setE(null)} footer={<><Button onClick={() => setE(null)}>Cancel</Button><Button kind="primary" busy={s.busy} disabled={!e.name || !e.value} onClick={async () => { const l = [...s.value.localRecords], { i, ...r } = e; if (i === undefined) l.push(r); else l[i] = r; if (await save(l, `Saved ${r.type} record ${r.name}`)) setE(null) }}>Save for this policy</Button></>}>
       <Problem text={s.error} /><Input label="Name" mono value={e.name} onChange={name => setE({ ...e, name })} placeholder="_http._tcp.home.arpa" autofocus /><div class="grid grid-cols-2 gap-4"><Select label="Type" value={e.type} onChange={type => setE({ ...e, type })} options={types.map(t => [t, t])} /><NumberInput label="TTL in seconds" value={e.ttl} min={1} onChange={ttl => setE({ ...e, ttl })} /></div><Input label="Value" mono value={e.value} hint={samples[e.type] ? 'For example ' + samples[e.type] : undefined} onChange={value => setE({ ...e, value })} /></Dialog>}
   </>}</Data>
 }

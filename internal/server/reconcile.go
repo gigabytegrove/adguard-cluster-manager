@@ -29,6 +29,7 @@ type mark struct {
 }
 
 type SyncState struct {
+	PolicyID string            `json:"policyId,omitempty"`
 	Revision uint64            `json:"revision"` // newest revision fully applied
 	Target   uint64            `json:"target"`
 	Status   string            `json:"status"` // synced, applying, held, failed, partial, unreachable
@@ -39,19 +40,21 @@ type SyncState struct {
 }
 
 type reconciler struct {
-	a       *App
-	wake    chan struct{}
-	mu      sync.Mutex // one reconciliation at a time
-	stMu    sync.RWMutex
-	st      SyncState
-	marks   map[string]mark
-	fails   int
-	lastAck model.ApplyStatus
+	a        *App
+	wake     chan struct{}
+	mu       sync.Mutex // one reconciliation at a time
+	stMu     sync.RWMutex
+	st       SyncState
+	marks    map[string]mark
+	fails    int
+	lastAck  model.ApplyStatus
+	policyID string
 }
 
 func newReconciler(a *App) *reconciler {
 	r := &reconciler{a: a, wake: make(chan struct{}, 1), marks: map[string]mark{}, st: SyncState{Status: "waiting", Sections: map[string]string{}}}
 	a.DB.Get("marks", &r.marks)
+	a.DB.Get("marksPolicy", &r.policyID)
 	return r
 }
 
@@ -144,27 +147,33 @@ func (r *reconciler) once(ctx context.Context) error {
 		return nil
 	}
 	var (
-		want    = map[string]json.RawMessage{}
-		over    = map[string]bool{}
-		secRev  = map[string]uint64{}
-		pend    = map[string]*model.Pending{}
-		local   []string
-		target  uint64
-		rev     model.Revision
-		policy  string
-		me      = a.Cfg.NodeID
-		present bool
+		want     = map[string]json.RawMessage{}
+		over     = map[string]bool{}
+		secRev   = map[string]uint64{}
+		pend     = map[string]*model.Pending{}
+		local    []string
+		target   uint64
+		rev      model.Revision
+		policy   string
+		me       = a.Cfg.NodeID
+		present  bool
+		policyID string
 	)
 	a.read(func(s *model.State) {
 		n := s.Nodes[me]
 		if n == nil {
 			return
 		}
-		present, target, policy = true, s.Revision, s.Settings.DriftPolicy
+		pol := s.NodePolicy(me)
+		if pol == nil {
+			return
+		}
+		policyID = pol.ID
+		present, target, policy = true, pol.Revision, s.Settings.DriftPolicy
 		local = slices.Clone(n.LocalSections)
-		for k := range s.Sections {
+		for k := range pol.Sections {
 			v, o, _ := s.Desired(me, k)
-			want[k], over[k], secRev[k] = v, o, s.Sections[k].Revision
+			want[k], over[k], secRev[k] = v, o, pol.Sections[k].Revision
 		}
 		for _, p := range s.Pending {
 			if p.Node == me {
@@ -172,13 +181,20 @@ func (r *reconciler) once(ctx context.Context) error {
 				pend[p.Section] = &x
 			}
 		}
-		if len(s.History) > 0 {
-			rev = s.History[len(s.History)-1]
+		if len(pol.History) > 0 {
+			rev = pol.History[len(pol.History)-1]
 		}
 	})
 	if !present || target == 0 {
 		return nil
 	}
+	if model.PolicyID(r.policyID) != policyID {
+		r.marks = map[string]mark{}
+		r.lastAck = model.ApplyStatus{}
+		_ = a.DB.Set("marks", r.marks)
+	}
+	r.policyID = policyID
+	_ = a.DB.Set("marksPolicy", policyID)
 	// Pre-1.0.1 clusters may have stored private PTR enabled without an
 	// explicit upstream. Apply the same portable policy used for new saves,
 	// including per-node overrides, instead of inheriting the OS resolver.
@@ -263,7 +279,7 @@ func (r *reconciler) once(ctx context.Context) error {
 			states[k] = map[Decision]string{Drift: "changed locally, waiting for review", Conflict: "conflict, waiting for review"}[d]
 			held = append(held, k)
 			if p == nil || p.Status != "open" || p.LocalHash != ch || p.ClusterRev != secRev[k] {
-				_, err := a.propose(ctx, "pending.put", system, model.Pending{ID: secret.ID("chg"), Node: me, Section: k, Kind: kind, DetectedAt: time.Now().UTC(), LocalValue: v, LocalHash: ch, ClusterValue: w, ClusterRev: secRev[k]})
+				_, err := a.propose(ctx, "pending.put", system, model.Pending{PolicyID: policyID, ID: secret.ID("chg"), Node: me, Section: k, Kind: kind, DetectedAt: time.Now().UTC(), LocalValue: v, LocalHash: ch, ClusterValue: w, ClusterRev: secRev[k]})
 				if err != nil {
 					failure = err
 				} else {
@@ -305,14 +321,14 @@ func title(k string) string {
 
 func (r *reconciler) importLocal(ctx context.Context, k string, v json.RawMessage, override bool, base uint64) error {
 	if override {
-		_, err := r.a.propose(ctx, "override.put", system, consensus.Override{Node: r.a.Cfg.NodeID, Section: k, Value: v})
+		_, err := r.a.propose(ctx, "override.put", system, consensus.Override{PolicyID: r.policyID, Node: r.a.Cfg.NodeID, Section: k, Value: v})
 		return err
 	}
-	_, err := r.a.propose(ctx, "config.propose", who{Name: "AdGuard Home on " + r.a.Cfg.NodeName}, consensus.Propose{Base: map[string]uint64{k: base}, Changes: map[string]json.RawMessage{k: v},
+	_, err := r.a.propose(ctx, "config.propose", who{Name: "AdGuard Home on " + r.a.Cfg.NodeName}, consensus.Propose{PolicyID: r.policyID, ExpectedNode: r.a.Cfg.NodeID, Base: map[string]uint64{k: base}, Changes: map[string]json.RawMessage{k: v},
 		Message: title(k) + " imported from " + r.a.Cfg.NodeName, Source: "import"})
 	if err == nil {
 		now := time.Now().UnixMilli()
-		_ = r.a.DB.SaveSync(&store.SyncTx{ID: secret.ID("tx"), Origin: r.a.Cfg.NodeID, Node: r.a.Cfg.NodeID, Kind: "import", Started: now, Ended: now, Status: "applied", Attempt: 1, Sections: []string{k}, Message: "Direct change imported into the cluster", Actor: "system",
+		_ = r.a.DB.SaveSync(&store.SyncTx{PolicyID: r.policyID, ID: secret.ID("tx"), Origin: r.a.Cfg.NodeID, Node: r.a.Cfg.NodeID, Kind: "import", Started: now, Ended: now, Status: "applied", Attempt: 1, Sections: []string{k}, Message: "Direct change imported into the cluster", Actor: "system",
 			Stages: []store.Stage{{Name: "detected", At: now}, {Name: "committed", At: now}}, Diffs: []store.SyncDiff{{Section: k, After: redacted(v), Verified: redacted(v), Result: "imported"}}})
 		r.a.event("config.import", "sync", "info", title(k)+" was changed on "+r.a.Cfg.NodeName+" and imported", "", k)
 	}
@@ -325,8 +341,8 @@ func (r *reconciler) apply(ctx context.Context, c *agh.Client, todo []action, st
 	a := r.a
 	r.publish(SyncState{Revision: r.state().Revision, Target: target, Status: "applying", Sections: states})
 	now := time.Now()
-	tx := &store.SyncTx{ID: secret.ID("tx"), Revision: rev.Revision, Origin: rev.Origin, Node: a.Cfg.NodeID, Kind: "apply", Started: now.UnixMilli(), Attempt: r.fails + 1, Message: rev.Message, Actor: rev.By}
-	if v, ok := a.revSeen.Load(rev.Revision); ok {
+	tx := &store.SyncTx{PolicyID: r.policyID, ID: secret.ID("tx"), Revision: rev.Revision, Origin: rev.Origin, Node: a.Cfg.NodeID, Kind: "apply", Started: now.UnixMilli(), Attempt: r.fails + 1, Message: rev.Message, Actor: rev.By}
+	if v, ok := a.revSeen.Load(fmt.Sprintf("%s:%d", r.policyID, rev.Revision)); ok {
 		tx.Stages = append(tx.Stages, store.Stage{Name: "proposed", At: rev.Proposed.UnixMilli()}, store.Stage{Name: "validated", At: rev.Proposed.UnixMilli()}, store.Stage{Name: "committed", At: rev.At.UnixMilli()}, store.Stage{Name: "received", At: v.(time.Time).UnixMilli()})
 	}
 	stage := func(n string) {
@@ -431,18 +447,19 @@ func (r *reconciler) apply(ctx context.Context, c *agh.Client, todo []action, st
 func (r *reconciler) publish(s SyncState) {
 	s.At = time.Now().UnixMilli()
 	r.stMu.Lock()
+	s.PolicyID = r.policyID
 	r.st = s
 	r.stMu.Unlock()
 }
 
 // ack records the outcome in the cluster. Repeated identical outcomes are not written again.
 func (r *reconciler) ack(ctx context.Context, s SyncState, tx string, attempt int) bool {
-	x := model.ApplyStatus{Node: r.a.Cfg.NodeID, Revision: s.Revision, Status: map[string]string{"synced": "applied"}[s.Status], Error: s.Error, TxID: tx, Attempt: attempt}
+	x := model.ApplyStatus{PolicyID: r.policyID, Node: r.a.Cfg.NodeID, Revision: s.Revision, Status: map[string]string{"synced": "applied"}[s.Status], Error: s.Error, TxID: tx, Attempt: attempt}
 	if x.Status == "" {
 		x.Status = s.Status
 	}
 	l := r.lastAck
-	if l.Revision == x.Revision && l.Status == x.Status && l.Error == x.Error && l.Node != "" {
+	if l.PolicyID == x.PolicyID && l.Revision == x.Revision && l.Status == x.Status && l.Error == x.Error && l.Node != "" {
 		return true
 	}
 	x.At = time.Now().UTC()

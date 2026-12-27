@@ -1,5 +1,15 @@
 # Changelog
 
+## 1.1.0 (candidate)
+
+- Independent replicated DNS policies, with backwards-compatible Default configuration, history, and overrides.
+- Policy-scoped configuration, filter actions, synchronization, revision history, restore and exports/imports.
+- Assign nodes during enrollment or safely reassign existing nodes; adopt an independent AdGuard configuration as a new policy.
+- Policy-bound VIP memberships, automatic admission, manual placement validation and application acknowledgement before explicitly assigned members can serve.
+- Policy selection and management, guided readiness checklist and clearer DNS configuration labels while preserving the existing design.
+- Require all members to support policies before activation; block unsupported in-app downgrades after activation. See [DNS policies](docs/POLICIES.md).
+- Candidate verification is not live production qualification.
+
 ## 1.0.7
 
 - Prioritize available releases and affected nodes in a prominent update summary with release notes and a clear installation action.

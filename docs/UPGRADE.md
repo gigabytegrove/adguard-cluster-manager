@@ -18,6 +18,10 @@ Run the installer, `apt install ./new.deb` or `dnf install ./new.rpm` on one nod
 
 Nodes with different versions work together during an update. Finish it before you use new features.
 
+## DNS policies in 1.1.0
+
+Upgrade every member before activating policies. The existing configuration stays in Default. After activation, do not downgrade a node to a version that does not understand policies; a full rollback requires restoring the matching pre-activation cluster state and node configurations. See [DNS policies](POLICIES.md) for the migration and qualification procedure.
+
 ## Operating system maintenance
 
 Updates offers OS package updates and operating system restarts on supported Linux systemd nodes. Select either or both to run them across the cluster. APT and DNF refresh the distribution's signed repositories before upgrading packages, without upgrading the distribution release. Package availability is checked during execution, not by the dashboard. Full OS package rollback is not supported. Native package-manager configuration and existing unattended-update policies remain under the operating system administrator's control; disable independent automatic reboot policies to prevent overlapping reboots.

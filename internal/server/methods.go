@@ -86,7 +86,9 @@ func (a *App) registerRPC() {
 			}
 			return x, nil
 		}),
-        "network.check": handle(func(ctx context.Context,_ string,q serviceCheckRequest)(any,error){return a.checkService(ctx,q),nil}),
+		"network.check": handle(func(ctx context.Context, _ string, q serviceCheckRequest) (any, error) {
+			return a.checkService(ctx, q), nil
+		}),
 		"queries": handle(func(ctx context.Context, _ string, f store.QueryFilter) (any, error) { return a.DB.Queries(ctx, f) }),
 		"events": handle(func(ctx context.Context, _ string, p page) (any, error) {
 			es, err := a.DB.Events(ctx, p.Class, p.Before, p.Limit)
@@ -133,7 +135,9 @@ func (a *App) registerRPC() {
 			go a.checkUpdates(a.ctx, false)
 			return true, err
 		}),
-		"os.job.start": handle(func(ctx context.Context, peer string, in osJobRequest) (any, error) { return a.startOSJob(ctx, peer, in) }),
+		"os.job.start": handle(func(ctx context.Context, peer string, in osJobRequest) (any, error) {
+			return a.startOSJob(ctx, peer, in)
+		}),
 		"os.job.status": handle(func(_ context.Context, _ string, in osJobRequest) (any, error) { return a.osJobStatus(in.ID) }),
 		"backup.create": handle(func(ctx context.Context, _ string, in struct {
 			Kind, Passphrase string
@@ -146,6 +150,19 @@ func (a *App) registerRPC() {
 		}),
 		"filters":         handle(func(ctx context.Context, _ string, _ none) (any, error) { return a.client().Filters(ctx) }),
 		"filters.refresh": handle(a.rpcRefresh),
+		"filters.check": handle(func(ctx context.Context, _ string, q struct{ Query, PolicyID string }) (any, error) {
+			valid := false
+			a.read(func(s *model.State) {
+				p := s.NodePolicy(a.Cfg.NodeID)
+				valid = p != nil && p.ID == model.PolicyID(q.PolicyID)
+			})
+			if !valid {
+				return nil, errors.New("node does not serve the requested policy")
+			}
+			var out map[string]any
+			err := a.client().Do(ctx, "GET", "/filtering/check_host?"+q.Query, nil, &out)
+			return out, err
+		}),
 		"clients.auto": handle(func(ctx context.Context, _ string, _ none) (any, error) {
 			var r struct {
 				Auto []map[string]any `json:"auto_clients"`
@@ -437,4 +454,3 @@ func (a *App) diagnose(ctx context.Context) []Check {
 	add("System", "Local database", pf(a.DB.Integrity(ctx) == "ok"), fmt.Sprintf("%.1f MB", float64(a.DB.Size())/1e6), 0)
 	return out
 }
-

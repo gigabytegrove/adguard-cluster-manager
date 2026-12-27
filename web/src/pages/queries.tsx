@@ -92,7 +92,7 @@ export function Queries() {
     {more && rows.length > 0 && <div class="mt-3"><Button busy={busy} onClick={() => { setPaused(true); void load(rows[rows.length - 1].ts) }}>Load older requests</Button></div>}
     {pick && <Dialog title={pick.domain || '.'} wide onClose={() => setPick(null)}>
       <Facts items={[['Time', when(pick.ts, true)], ['Node', name[pick.node] ?? pick.node], ['Client', <span class="mono">{pick.client}</span>], ['Client name', pick.clientName || 'none'], ['Type', pick.type], ['Response', pick.rcode], ['Decision', reasons[pick.reason] ?? pick.reason], ['Category', cats[pick.category] ?? 'none'], ['Rule', pick.rule ? <span class="mono">{pick.rule}</span> : 'none'], ['List', pick.list || 'none'], ['Duration', ms(pick.us)], ['Answered from cache', pick.cached ? 'yes' : 'no'], ['Upstream', pick.upstream ? <span class="mono">{pick.upstream}</span> : 'not reported'], ['DNSSEC validated', pick.dnssec ? 'yes' : 'no'], ['Protocol', pick.proto || 'plain DNS']]} />
-      {can('operator') && <Classify domain={pick.domain} onDone={() => setPick(null)} />}
+      {can('operator') && nodes.data?.some(n => n.id === pick.node) && <Classify key={pick.node + ':' + (nodes.data.find(n => n.id === pick.node)?.policyId || 'default')} domain={pick.domain} policy={nodes.data.find(n => n.id === pick.node)?.policyId || 'default'} onDone={() => setPick(null)} />}
       <details><summary class="font-medium">Raw record</summary><div class="mt-2"><Json text={JSON.stringify(pick)} /></div></details>
     </Dialog>}
   </Page>

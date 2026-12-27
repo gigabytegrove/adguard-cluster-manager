@@ -28,6 +28,10 @@ Raft: configuration with history, nodes, users, tokens, virtual addresses, setti
 
 Each node also writes the last applied state to `state.json`. Raft replays its log only after an election, and an election needs the member list to authenticate. Without that copy, a cluster could not start again after all nodes lost power together.
 
+## DNS policy isolation
+
+From 1.1.0, each policy has separate sections, revisions and history in the Raft state. Existing legacy fields represent Default, so an unchanged single-policy cluster keeps its data through an upgrade. Node assignments and VIP membership carry a policy ID, and the state machine rejects cross-policy membership. Reconciliation, application acknowledgements and synchronization transaction history are scoped to the node’s policy. The DNS data plane stays local; policies do not introduce a proxy, database server or additional runtime dependency. Raft quorum and administrator access remain shared. See [DNS policies](POLICIES.md).
+
 ## Synchronization
 
 AdGuard Home's settings are divided into 14 sections. Each has a canonical form, so that values can be compared. For every section a node remembers two hashes: what it saw after its last action, and what the cluster wanted then.

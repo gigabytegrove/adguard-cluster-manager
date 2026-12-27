@@ -2,7 +2,6 @@
 package consensus
 
 import (
- "strings"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -11,6 +10,7 @@ import (
 	"reflect"
 	"slices"
 	"sort"
+	"strings"
 	"sync"
 	"time"
 
@@ -194,9 +194,11 @@ type (
 		Sections map[string]json.RawMessage `json:"sections"`
 	}
 	Enroll struct {
-		TokenID string     `json:"tokenId"`
-		Hash    string     `json:"tokenHash"`
-		Node    model.Node `json:"node"`
+		Seed            map[string]json.RawMessage `json:"seed,omitempty"`
+		PreviewRevision uint64                     `json:"previewRevision,omitempty"`
+		TokenID         string                     `json:"tokenId"`
+		Hash            string                     `json:"tokenHash"`
+		Node            model.Node                 `json:"node"`
 	}
 	NodePatch struct {
 		ID             string     `json:"id"`
@@ -216,16 +218,19 @@ type (
 		DropPrevCert   bool       `json:"dropPrevCert,omitempty"`
 	}
 	Propose struct {
-		Base    map[string]uint64          `json:"base"` // section revisions the author saw
-		Changes map[string]json.RawMessage `json:"changes"`
-		Message string                     `json:"message"`
-		Source  string                     `json:"source"`
-		Pending string                     `json:"pending,omitempty"` // pending change accepted by this proposal
+		PolicyID     string                     `json:"policyId,omitempty"`
+		ExpectedNode string                     `json:"expectedNode,omitempty"`
+		Base         map[string]uint64          `json:"base"` // section revisions the author saw
+		Changes      map[string]json.RawMessage `json:"changes"`
+		Message      string                     `json:"message"`
+		Source       string                     `json:"source"`
+		Pending      string                     `json:"pending,omitempty"` // pending change accepted by this proposal
 	}
 	Override struct {
-		Node    string          `json:"node"`
-		Section string          `json:"section"`
-		Value   json.RawMessage `json:"value"`
+		PolicyID string          `json:"policyId,omitempty"`
+		Node     string          `json:"node"`
+		Section  string          `json:"section"`
+		Value    json.RawMessage `json:"value"`
 	}
 	Resolve struct {
 		ID     string `json:"id"`
@@ -248,6 +253,8 @@ func apply(s *model.State, c Command) (any, error) {
 		return nil, errors.New("cluster is not initialised")
 	}
 	switch c.Op {
+	case "policy.put", "policy.delete", "policy.assign":
+		return applyPolicy(s, c)
 	case "cluster.bootstrap":
 		p, err := decode[Bootstrap](c)
 		if err != nil {
@@ -311,6 +318,31 @@ func apply(s *model.State, c Command) (any, error) {
 				return nil, fmt.Errorf("address %s already belongs to node %s", n.ClusterAddr, n.Name)
 			}
 		}
+		if (s.PolicyMode || len(s.Policies) > 0 || model.PolicyID(t.PolicyID) != model.DefaultPolicyID) && !model.SupportsPolicies(p.Node.Version) {
+			return nil, errors.New("update the joining node before enrolling in a policy-enabled cluster")
+		}
+		if t.NewPolicyName != "" {
+			if !s.PoliciesReady() || s.Policy(t.PolicyID) != nil || len(p.Seed) == 0 {
+				return nil, ErrConflict
+			}
+			scoped := model.NewState()
+			scoped.Settings = s.Settings
+			commit(scoped, c, p.Seed, "Policy adopted from new node", "setup")
+			if s.Policies == nil {
+				s.Policies = map[string]*model.DNSPolicy{}
+			}
+			s.Policies[t.PolicyID] = &model.DNSPolicy{ID: t.PolicyID, Name: t.NewPolicyName, Revision: scoped.Revision, Sections: scoped.Sections, History: scoped.History}
+			s.PolicyMode = true
+		} else {
+			pol := s.Policy(t.PolicyID)
+			if pol == nil {
+				return nil, ErrNotFound
+			}
+			if s.PolicyMode && p.PreviewRevision != pol.Revision {
+				return nil, ErrConflict
+			}
+		}
+		p.Node.PolicyID = t.PolicyID
 		t.UsedBy = p.Node.ID
 		p.Node.Role = model.RoleNonVoter // promoted by the leader once it has caught up
 		if t.Role != "" {
@@ -335,6 +367,19 @@ func apply(s *model.State, c Command) (any, error) {
 			}
 			if *p.Role == model.RoleNonVoter && n.Role == model.RoleVoter && s.Voters() == 1 {
 				return nil, errors.New("the last voting node cannot be demoted")
+			}
+		}
+		if p.Version != nil && s.PolicyMode && !model.SupportsPolicies(*p.Version) {
+			return nil, errors.New("policy-enabled clusters require version 1.1.0 or newer")
+		}
+		if p.LocalSections != nil && model.PolicyID(n.PolicyID) != model.DefaultPolicyID && len(*p.LocalSections) > 0 {
+			return nil, errors.New("independent policies do not permit local section exceptions")
+		}
+		if p.Maintenance != nil && !*p.Maintenance && n.PolicyID != "" {
+			a := s.Status[n.ID]
+			pol := s.NodePolicy(n.ID)
+			if a == nil || pol == nil || model.PolicyID(a.PolicyID) != pol.ID || a.Revision != pol.Revision || a.Status != "applied" {
+				return nil, errors.New("wait for the assigned policy to finish synchronizing before returning to service")
 			}
 		}
 		set(&n.Name, p.Name)
@@ -390,6 +435,13 @@ func apply(s *model.State, c Command) (any, error) {
 				delete(s.EnrollTokens, id)
 			}
 		}
+		if p.NewPolicyName != "" {
+			if !s.PoliciesReady() || s.Policy(p.PolicyID) != nil || len(p.NewPolicyName) > 64 {
+				return nil, errors.New("invalid new policy enrollment")
+			}
+		} else if s.Policy(p.PolicyID) == nil {
+			return nil, ErrNotFound
+		}
 		s.EnrollTokens[p.ID] = &p
 		return nil, nil
 	case "enrolltoken.delete":
@@ -402,22 +454,38 @@ func apply(s *model.State, c Command) (any, error) {
 		if err != nil {
 			return nil, err
 		}
+		id := model.PolicyID(p.PolicyID)
+		pol := s.Policy(id)
+		if pol == nil {
+			return nil, ErrNotFound
+		}
+		if p.ExpectedNode != "" {
+			n := s.Nodes[p.ExpectedNode]
+			if n == nil || model.PolicyID(n.PolicyID) != id {
+				return nil, ErrConflict
+			}
+		}
 		for k := range p.Changes {
-			if b, ok := p.Base[k]; ok && s.Sections[k].Revision != b {
+			if b, ok := p.Base[k]; ok && pol.Sections[k].Revision != b {
 				return nil, fmt.Errorf("%w (%s)", ErrConflict, k)
 			}
 		}
 		if p.Pending != "" {
 			x := s.Pending[p.Pending]
-			if x == nil || x.Status != "open" {
-				return nil, errors.New("this change has already been resolved")
+			if x == nil || x.Status != "open" || model.PolicyID(x.PolicyID) != id || s.NodePolicy(x.Node) == nil || s.NodePolicy(x.Node).ID != id {
+				return nil, ErrConflict
 			}
 			resolve(x, "accepted", c)
 		}
-		if !commit(s, c, p.Changes, p.Message, p.Source) && p.Pending == "" {
+		if id == model.DefaultPolicyID {
+			commit(s, c, p.Changes, p.Message, p.Source)
 			return s.Revision, nil
 		}
-		return s.Revision, nil
+		// Reuse exactly the same canonical history/retention logic for every policy.
+		scoped := &model.State{Sections: pol.Sections, Revision: pol.Revision, History: pol.History, Settings: s.Settings}
+		commit(scoped, c, p.Changes, p.Message, p.Source)
+		pol.Sections, pol.Revision, pol.History = scoped.Sections, scoped.Revision, scoped.History
+		return pol.Revision, nil
 
 	case "override.put":
 		p, err := decode[Override](c)
@@ -426,6 +494,9 @@ func apply(s *model.State, c Command) (any, error) {
 		}
 		if s.Nodes[p.Node] == nil {
 			return nil, ErrNotFound
+		}
+		if model.PolicyID(s.Nodes[p.Node].PolicyID) != model.DefaultPolicyID || model.PolicyID(p.PolicyID) != model.DefaultPolicyID {
+			return nil, errors.New("node overrides are only supported in the legacy default policy")
 		}
 		if s.Overrides[p.Node] == nil {
 			s.Overrides[p.Node] = map[string]model.Section{}
@@ -447,6 +518,9 @@ func apply(s *model.State, c Command) (any, error) {
 		}
 		if s.Nodes[p.Node] == nil {
 			return nil, ErrNotFound
+		}
+		if model.PolicyID(p.PolicyID) != model.PolicyID(s.Nodes[p.Node].PolicyID) {
+			return nil, ErrConflict
 		}
 		for id, x := range s.Pending {
 			if x.Node == p.Node && x.Section == p.Section {
@@ -480,22 +554,30 @@ func apply(s *model.State, c Command) (any, error) {
 		if err != nil {
 			return nil, err
 		}
-		if s.Nodes[p.Node] != nil {
+		if n := s.Nodes[p.Node]; n != nil && model.PolicyID(n.PolicyID) == model.PolicyID(p.PolicyID) {
 			s.Status[p.Node] = &p
 		}
 		return nil, nil
 
 	case "network.put":
- n,err:=decode[model.ServiceNetwork](c)
- if err!=nil{return nil,err}
- return nil,s.PutNetwork(n)
- case "network.delete":
- k,err:=decode[Key](c)
- if err!=nil{return nil,err}
- for _,v:=range s.VIPs{if v.NetworkID==k.ID{return nil,errors.New("remove the network's virtual addresses first")}}
- delete(s.Networks,k.ID)
- return nil,nil
- case "vip.put":
+		n, err := decode[model.ServiceNetwork](c)
+		if err != nil {
+			return nil, err
+		}
+		return nil, s.PutNetwork(n)
+	case "network.delete":
+		k, err := decode[Key](c)
+		if err != nil {
+			return nil, err
+		}
+		for _, v := range s.VIPs {
+			if v.NetworkID == k.ID {
+				return nil, errors.New("remove the network's virtual addresses first")
+			}
+		}
+		delete(s.Networks, k.ID)
+		return nil, nil
+	case "vip.put":
 		p, err := decode[model.VIP](c)
 		if err != nil {
 			return nil, err
@@ -504,12 +586,20 @@ func apply(s *model.State, c Command) (any, error) {
 			if v.ID != p.ID && strings.SplitN(v.Address, "/", 2)[0] == strings.SplitN(p.Address, "/", 2)[0] {
 				return nil, errors.New("that virtual address is already configured")
 			}
-			if v.ID != p.ID && v.NetworkID==p.NetworkID && v.VRID == p.VRID {
+			if v.ID != p.ID && v.NetworkID == p.NetworkID && v.VRID == p.VRID {
 				return nil, fmt.Errorf("router ID %d is already used by %s", p.VRID, v.Name)
 			}
 		}
-		if err:=s.CheckNetworkVIP(p);err!=nil{return nil,err}
- s.VIPs[p.ID] = &p
+		if err := s.CheckPolicyVIP(p); err != nil {
+			return nil, err
+		}
+		if old := s.VIPs[p.ID]; old != nil && model.PolicyID(old.PolicyID) != model.PolicyID(p.PolicyID) {
+			return nil, errors.New("create a new VIP to change its DNS policy")
+		}
+		if err := s.CheckNetworkVIP(p); err != nil {
+			return nil, err
+		}
+		s.VIPs[p.ID] = &p
 		return nil, nil
 	case "vip.member.add":
 		p, err := decode[AutoVIPMember](c)
@@ -521,6 +611,9 @@ func apply(s *model.State, c Command) (any, error) {
 		if v == nil || n == nil {
 			return nil, ErrNotFound
 		}
+		if model.PolicyID(v.PolicyID) != model.PolicyID(n.PolicyID) {
+			return nil, ErrConflict
+		}
 		if !v.Enabled || !v.AutoMembers || v.Address != p.Address || n.ClusterAddr != p.ClusterAddr || !n.VIPCapable || n.Maintenance {
 			return nil, ErrConflict
 		}
@@ -530,8 +623,10 @@ func apply(s *model.State, c Command) (any, error) {
 		if p.Member.Interface == "" {
 			return nil, errors.New("a network interface is required")
 		}
-		if v.NetworkID!=""&&s.Networks[v.NetworkID].Links[p.Member.Node].Interface!=p.Member.Interface{return nil,ErrConflict}
- p.Member.Priority = max(110, 200-10*len(v.Members))
+		if v.NetworkID != "" && s.Networks[v.NetworkID].Links[p.Member.Node].Interface != p.Member.Interface {
+			return nil, ErrConflict
+		}
+		p.Member.Priority = max(110, 200-10*len(v.Members))
 		p.Member.ActivateAfter = c.At.Add(60 * time.Second).UnixMilli()
 		v.Members = append(v.Members, p.Member)
 		return nil, nil
@@ -546,7 +641,7 @@ func apply(s *model.State, c Command) (any, error) {
 		}
 		i := slices.IndexFunc(v.Members, func(m model.VIPMember) bool { return m.Node == p.Preferred })
 		n := s.Nodes[p.Preferred]
-		if i < 0 || n == nil || !n.VIPCapable || n.Maintenance || v.Members[i].ActivateAfter > c.At.UnixMilli() {
+		if i < 0 || n == nil || model.PolicyID(v.PolicyID) != model.PolicyID(n.PolicyID) || !n.VIPCapable || n.Maintenance || v.Members[i].ActivateAfter > c.At.UnixMilli() {
 			return nil, ErrConflict
 		}
 		m := v.Members[i]
@@ -635,7 +730,13 @@ func dropNode(s *model.State, id string) {
 	delete(s.Nodes, id)
 	delete(s.Overrides, id)
 	delete(s.Status, id)
- for key,network:=range s.Networks{delete(network.Links,id);if len(network.Links)==0{network.Enabled=false;s.Networks[key]=network}}
+	for key, network := range s.Networks {
+		delete(network.Links, id)
+		if len(network.Links) == 0 {
+			network.Enabled = false
+			s.Networks[key] = network
+		}
+	}
 	for k, p := range s.Pending {
 		if p.Node == id {
 			delete(s.Pending, k)
@@ -687,4 +788,3 @@ func commit(s *model.State, c Command, changes map[string]json.RawMessage, msg, 
 	}
 	return true
 }
-

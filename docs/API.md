@@ -10,6 +10,10 @@ curl -H "Authorization: Bearer $TOKEN" https://192.168.0.11:8443/api/v1/config
 
 Errors look like `{"error": "text"}`. 400 invalid, 401 not signed in, 403 not allowed, 404 not found, 409 changed meanwhile, 422 refused, 429 too many attempts, 502 node not reachable, 503 no majority.
 
+## DNS policy scope (1.1.0)
+
+Scope DNS settings, configuration history, synchronization and related policy operations with `X-AGCM-Policy: <id>` or `?policy=<id>` (query parameter takes precedence). Without either, the existing Default policy is selected. Unknown policy IDs are rejected. Cluster inventory and administration remain cluster-wide. Use `GET /policies` to obtain IDs and readiness.
+
 ## Changing DNS settings
 
 `GET /config` returns each section with a `revision`. Send that number back as `base`; if someone else was faster, you get 409 and nothing changes.
@@ -47,8 +51,14 @@ Requests that collect data from all nodes return `items` and `missing`, or one e
 | `POST /cluster/rename` | admin | `name` |
 | `POST /cluster/transfer` | admin | Make `node` the leader |
 | `GET /enroll-tokens` | admin |  |
-| `POST /enroll-tokens` | admin | `minutes`, `role` (empty, `voter`, `nonvoter`) |
+| `POST /enroll-tokens` | admin | `minutes`, `role` (empty, `voter`, `nonvoter`), optional `policyId` or `newPolicyName` for adoption |
 | `DELETE /enroll-tokens/{id}` | admin |  |
+| `GET /policies` | viewer | Policy IDs, names, revision, node and VIP IDs, and upgrade readiness |
+| `POST /policies` | admin | `name`, `source` (source policy ID), optional `sections` from a policy export |
+| `PATCH /policies/{id}` | admin | Rename with `name` |
+| `DELETE /policies/{id}` | admin | Only unused non-default policies |
+| `GET /policies/{id}/export` | admin | Configuration JSON: name and sections |
+| `POST /nodes/{id}/policy` | admin | `policyId`, `confirm: true`; requires maintenance and removal from all VIPs |
 | `GET /nodes` | viewer | Nodes with their last report |
 | `PATCH /nodes/{id}` | operator | `maintenance`; administrators also `name`, `role`, `rolePinned`, `localSections` |
 | `DELETE /nodes/{id}` | admin | Remove and revoke |

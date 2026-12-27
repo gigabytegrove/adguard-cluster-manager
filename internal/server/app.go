@@ -59,7 +59,7 @@ type App struct {
 	ctx        context.Context
 	cancel     context.CancelFunc
 	applied    applyQueue
-	revSeen    sync.Map // revision → time received
+	revSeen    sync.Map // policy and revision → time received
 	cert       atomic.Pointer[tls.Certificate]
 	http       *http.Server
 	limiter    *limiter
@@ -441,22 +441,31 @@ func (a *App) onApplied(x appliedCmd) {
 		return
 	}
 	switch {
-	case op == "config.propose" || op == "cluster.bootstrap" || op == "snapshot.restore":
-		a.read(func(s *model.State) { a.revSeen.LoadOrStore(s.Revision, time.Now()) })
+	case op == "config.propose" || op == "cluster.bootstrap" || op == "snapshot.restore" || strings.HasPrefix(op, "policy."):
+		a.read(func(s *model.State) {
+			if p := s.NodePolicy(a.Cfg.NodeID); p != nil {
+				a.revSeen.LoadOrStore(fmt.Sprintf("%s:%d", p.ID, p.Revision), time.Now())
+			}
+		})
 		a.rec.kick()
+		a.kickVIP()
 		a.hub.send("config", nil)
+		if strings.HasPrefix(op, "policy.") {
+			a.hub.send("cluster", nil)
+		}
 	case strings.HasPrefix(op, "override.") || strings.HasPrefix(op, "pending."):
 		a.rec.kick()
 		a.hub.send("config", nil)
-	case strings.HasPrefix(op,"network."):
- a.kickVIP()
- a.hub.send("cluster",nil)
- case strings.HasPrefix(op, "node.") || strings.HasPrefix(op, "vip.") || op == "cluster.recover":
+	case strings.HasPrefix(op, "network."):
+		a.kickVIP()
+		a.hub.send("cluster", nil)
+	case strings.HasPrefix(op, "node.") || strings.HasPrefix(op, "vip.") || op == "cluster.recover":
 		a.mux.DropConns(a.authorizePeer)
 		a.kickVIP()
 		a.rec.kick()
 		a.hub.send("cluster", nil)
 	case op == "status.ack":
+		a.kickVIP()
 		a.hub.send("sync", nil)
 	case op == "plan.put":
 		a.hub.send("update", nil)
@@ -490,7 +499,15 @@ func auditDetail(c consensus.Command) string {
 		for s := range p.Changes {
 			k = append(k, s)
 		}
-		b, _ = json.Marshal(map[string]any{"sections": k, "message": p.Message, "source": p.Source})
+		b, _ = json.Marshal(map[string]any{"sections": k, "message": p.Message, "source": p.Source, "policyId": model.PolicyID(p.PolicyID)})
+	case "policy.put":
+		var p consensus.PolicyPut
+		_ = json.Unmarshal(c.Data, &p)
+		b, _ = json.Marshal(map[string]any{"id": p.ID, "name": p.Name, "source": p.Source, "rename": p.Rename})
+	case "node.enroll":
+		var p struct{ Node model.Node }
+		_ = json.Unmarshal(c.Data, &p)
+		b, _ = json.Marshal(map[string]any{"id": p.Node.ID, "name": p.Node.Name, "policyId": model.PolicyID(p.Node.PolicyID)})
 	case "cluster.bootstrap":
 		return ""
 	}

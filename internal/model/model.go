@@ -29,6 +29,7 @@ type Cluster struct {
 }
 
 type Node struct {
+	PolicyID       string    `json:"policyId,omitempty"`
 	ID             string    `json:"id"`
 	Name           string    `json:"name"`
 	ClusterAddr    string    `json:"clusterAddr"`
@@ -71,6 +72,7 @@ type Revision struct {
 }
 
 type Pending struct {
+	PolicyID     string          `json:"policyId,omitempty"`
 	ID           string          `json:"id"`
 	Node         string          `json:"node"`
 	Section      string          `json:"section"`
@@ -86,6 +88,7 @@ type Pending struct {
 }
 
 type ApplyStatus struct {
+	PolicyID string    `json:"policyId,omitempty"`
 	Node     string    `json:"node"`
 	Revision uint64    `json:"revision"`
 	Status   string    `json:"status"` // applied, partial, failed, held
@@ -117,39 +120,42 @@ type APIToken struct {
 }
 
 type EnrollToken struct {
-	ID        string    `json:"id"`
-	Hash      string    `json:"tokenHash"`
-	Role      string    `json:"role"` // empty means automatic
-	CreatedBy string    `json:"createdBy"`
-	CreatedAt time.Time `json:"createdAt"`
-	ExpiresAt time.Time `json:"expiresAt"`
-	UsedBy    string    `json:"usedBy,omitempty"`
+	NewPolicyName string    `json:"newPolicyName,omitempty"`
+	PolicyID      string    `json:"policyId,omitempty"`
+	ID            string    `json:"id"`
+	Hash          string    `json:"tokenHash"`
+	Role          string    `json:"role"` // empty means automatic
+	CreatedBy     string    `json:"createdBy"`
+	CreatedAt     time.Time `json:"createdAt"`
+	ExpiresAt     time.Time `json:"expiresAt"`
+	UsedBy        string    `json:"usedBy,omitempty"`
 }
 
 type VIPMember struct {
-	Node      string `json:"node"`
-	Interface string `json:"interface"`
-	Priority  int    `json:"priority"`
-	ActivateAfter int64 `json:"activateAfter,omitempty"` // Unix milliseconds; existing members learn the new peer first
+	Node          string `json:"node"`
+	Interface     string `json:"interface"`
+	Priority      int    `json:"priority"`
+	ActivateAfter int64  `json:"activateAfter,omitempty"` // Unix milliseconds; existing members learn the new peer first
 }
 
 type VIP struct {
- NetworkID string `json:"networkId,omitempty"`
-	ID           string      `json:"id"`
-	Name         string      `json:"name"`
-	Address      string      `json:"address"` // CIDR notation
-	VRID         int         `json:"vrid"`
-	Members      []VIPMember `json:"members"`
-	Preempt      bool        `json:"preempt"`
-	PreemptDelay int         `json:"preemptDelay"`
-	Unicast      bool        `json:"unicast"`
-	AdvertMs     int         `json:"advertMs"`
-	CheckSeconds int         `json:"checkSeconds"`
-	Rise         int         `json:"rise"`
-	Fall         int         `json:"fall"`
-	Enabled      bool        `json:"enabled"`
-	AutoMembers  bool        `json:"autoMembers,omitempty"`
-	ManualPlacement bool     `json:"manualPlacement,omitempty"` // keep an explicitly selected preferred node
+	PolicyID        string      `json:"policyId,omitempty"`
+	NetworkID       string      `json:"networkId,omitempty"`
+	ID              string      `json:"id"`
+	Name            string      `json:"name"`
+	Address         string      `json:"address"` // CIDR notation
+	VRID            int         `json:"vrid"`
+	Members         []VIPMember `json:"members"`
+	Preempt         bool        `json:"preempt"`
+	PreemptDelay    int         `json:"preemptDelay"`
+	Unicast         bool        `json:"unicast"`
+	AdvertMs        int         `json:"advertMs"`
+	CheckSeconds    int         `json:"checkSeconds"`
+	Rise            int         `json:"rise"`
+	Fall            int         `json:"fall"`
+	Enabled         bool        `json:"enabled"`
+	AutoMembers     bool        `json:"autoMembers,omitempty"`
+	ManualPlacement bool        `json:"manualPlacement,omitempty"` // keep an explicitly selected preferred node
 }
 
 type Channel struct {
@@ -169,36 +175,36 @@ type Channel struct {
 }
 
 type Settings struct {
-	DriftPolicy         string    `json:"driftPolicy"`
-	ReconcileSeconds    int       `json:"reconcileSeconds"`
-	QueryCollection     bool      `json:"queryCollection"`
-	QueryPollSeconds    int       `json:"queryPollSeconds"`
-	QueryRetentionDays  int       `json:"queryRetentionDays"`
-	QueryMaxRows        int       `json:"queryMaxRows"`
-	MetricSeconds       int       `json:"metricSeconds"`
-	MetricRetentionDays int       `json:"metricRetentionDays"`
-	EventRetentionDays  int       `json:"eventRetentionDays"`
-	SyncRetentionDays   int       `json:"syncRetentionDays"`
-	SessionHours        int       `json:"sessionHours"`
-	AutoVoters          bool      `json:"autoVoters"`
-	NotifyCooldownMin   int       `json:"notifyCooldownMinutes"`
-	Channels            []Channel `json:"channels"`
-	TunnelDetection     bool      `json:"tunnelDetection"`
-	TunnelUniqueLabels  int       `json:"tunnelUniqueLabels"`
-	TunnelLabelLength   int       `json:"tunnelLabelLength"`
-	BypassDetection     bool      `json:"bypassDetection"`
-	BackupHour          int       `json:"backupHour"`
-	BackupKeep          int       `json:"backupKeep"`
-	BackupEnabled       bool      `json:"backupEnabled"`
-	UpdateCheck         bool      `json:"updateCheck"`
-	UpdateSchedule      bool      `json:"updateSchedule"`
-	OSUpdateSchedule    bool      `json:"osUpdateSchedule"`
-	OSRebootSchedule    bool      `json:"osRebootSchedule"`
-	ManagerFollowDisabled bool    `json:"managerFollowDisabled"`
-	UpdateWeekday       int       `json:"updateWeekday"`
-	UpdateHour          int       `json:"updateHour"`
-	DiscoveryAdvertise  bool      `json:"discoveryAdvertise"`
-	HistoryRevisions    int       `json:"historyRevisions"`
+	DriftPolicy           string    `json:"driftPolicy"`
+	ReconcileSeconds      int       `json:"reconcileSeconds"`
+	QueryCollection       bool      `json:"queryCollection"`
+	QueryPollSeconds      int       `json:"queryPollSeconds"`
+	QueryRetentionDays    int       `json:"queryRetentionDays"`
+	QueryMaxRows          int       `json:"queryMaxRows"`
+	MetricSeconds         int       `json:"metricSeconds"`
+	MetricRetentionDays   int       `json:"metricRetentionDays"`
+	EventRetentionDays    int       `json:"eventRetentionDays"`
+	SyncRetentionDays     int       `json:"syncRetentionDays"`
+	SessionHours          int       `json:"sessionHours"`
+	AutoVoters            bool      `json:"autoVoters"`
+	NotifyCooldownMin     int       `json:"notifyCooldownMinutes"`
+	Channels              []Channel `json:"channels"`
+	TunnelDetection       bool      `json:"tunnelDetection"`
+	TunnelUniqueLabels    int       `json:"tunnelUniqueLabels"`
+	TunnelLabelLength     int       `json:"tunnelLabelLength"`
+	BypassDetection       bool      `json:"bypassDetection"`
+	BackupHour            int       `json:"backupHour"`
+	BackupKeep            int       `json:"backupKeep"`
+	BackupEnabled         bool      `json:"backupEnabled"`
+	UpdateCheck           bool      `json:"updateCheck"`
+	UpdateSchedule        bool      `json:"updateSchedule"`
+	OSUpdateSchedule      bool      `json:"osUpdateSchedule"`
+	OSRebootSchedule      bool      `json:"osRebootSchedule"`
+	ManagerFollowDisabled bool      `json:"managerFollowDisabled"`
+	UpdateWeekday         int       `json:"updateWeekday"`
+	UpdateHour            int       `json:"updateHour"`
+	DiscoveryAdvertise    bool      `json:"discoveryAdvertise"`
+	HistoryRevisions      int       `json:"historyRevisions"`
 }
 
 func DefaultSettings() Settings {
@@ -231,24 +237,27 @@ type UpdatePlan struct {
 }
 
 type State struct {
- Networks map[string]ServiceNetwork `json:"networks,omitempty"`
-	Index           uint64                        `json:"index"` // log entry that produced this state
-	Cluster         Cluster                       `json:"cluster"`
-	Nodes           map[string]*Node              `json:"nodes"`
-	Revoked         map[string]time.Time          `json:"revoked"` // certificate fingerprint
-	Users           map[string]*User              `json:"users"`
-	APITokens       map[string]*APIToken          `json:"apiTokens"`
-	EnrollTokens    map[string]*EnrollToken       `json:"enrollTokens"`
-	Revision        uint64                        `json:"revision"`
-	Sections        map[string]Section            `json:"sections"`
-	History         []Revision                    `json:"history"`
-	Overrides       map[string]map[string]Section `json:"overrides"`
-	Pending         map[string]*Pending           `json:"pending"`
-	Status          map[string]*ApplyStatus       `json:"status"`
-	VIPs            map[string]*VIP               `json:"vips"`
-	Settings        Settings                      `json:"settings"`
-	Plan            *UpdatePlan                   `json:"plan,omitempty"`
-	RevokedSessions map[string]time.Time          `json:"revokedSessions"`
+	PolicyMode        bool                          `json:"policyMode,omitempty"`
+	Policies          map[string]*DNSPolicy         `json:"policies,omitempty"`
+	DefaultPolicyName string                        `json:"defaultPolicyName,omitempty"`
+	Networks          map[string]ServiceNetwork     `json:"networks,omitempty"`
+	Index             uint64                        `json:"index"` // log entry that produced this state
+	Cluster           Cluster                       `json:"cluster"`
+	Nodes             map[string]*Node              `json:"nodes"`
+	Revoked           map[string]time.Time          `json:"revoked"` // certificate fingerprint
+	Users             map[string]*User              `json:"users"`
+	APITokens         map[string]*APIToken          `json:"apiTokens"`
+	EnrollTokens      map[string]*EnrollToken       `json:"enrollTokens"`
+	Revision          uint64                        `json:"revision"`
+	Sections          map[string]Section            `json:"sections"`
+	History           []Revision                    `json:"history"`
+	Overrides         map[string]map[string]Section `json:"overrides"`
+	Pending           map[string]*Pending           `json:"pending"`
+	Status            map[string]*ApplyStatus       `json:"status"`
+	VIPs              map[string]*VIP               `json:"vips"`
+	Settings          Settings                      `json:"settings"`
+	Plan              *UpdatePlan                   `json:"plan,omitempty"`
+	RevokedSessions   map[string]time.Time          `json:"revokedSessions"`
 }
 
 func NewState() *State {
@@ -260,10 +269,16 @@ func NewState() *State {
 
 // Desired returns the value a node should hold and whether it is an override.
 func (s *State) Desired(node, section string) (json.RawMessage, bool, bool) {
-	if o, ok := s.Overrides[node][section]; ok {
-		return o.Value, true, true
+	p := s.NodePolicy(node)
+	if p == nil {
+		return nil, false, false
 	}
-	v, ok := s.Sections[section]
+	if p.ID == DefaultPolicyID {
+		if o, ok := s.Overrides[node][section]; ok {
+			return o.Value, true, true
+		}
+	}
+	v, ok := p.Sections[section]
 	return v.Value, false, ok
 }
 

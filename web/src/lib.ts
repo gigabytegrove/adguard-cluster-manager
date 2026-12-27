@@ -6,6 +6,16 @@ export class ApiError extends Error {
   constructor(public status: number, message: string) { super(message) }
 }
 
+let activePolicy='default'
+try { activePolicy=sessionStorage.getItem('agcm-policy')||'default' } catch {}
+export const policyID=()=>activePolicy
+export const selectPolicy=(id:string,path?:string)=>{
+  try{sessionStorage.setItem('agcm-policy',id)}catch{}
+  activePolicy=id
+  // A full navigation discards old drafts and in-flight reads, preventing
+  // settings for one policy from being saved under another policy selection.
+  if(path) location.assign(path);else location.reload()
+}
 let csrf = ''
 export const setCsrf = (v: string) => { csrf = v }
 let onUnauthorized = () => {}
@@ -16,7 +26,7 @@ export async function api<T = Any>(method: string, path: string, body?: unknown,
   try {
     r = await fetch('/api/v1' + path, {
       method, signal, credentials: 'same-origin',
-      headers: { ...(body !== undefined ? { 'Content-Type': 'application/json' } : {}), ...(method !== 'GET' ? { 'X-CSRF-Token': csrf } : {}), ...headers },
+      headers: { 'X-AGCM-Policy':activePolicy, ...(body !== undefined ? { 'Content-Type': 'application/json' } : {}), ...(method !== 'GET' ? { 'X-CSRF-Token': csrf } : {}), ...headers },
       body: body === undefined ? undefined : JSON.stringify(body),
     })
   } catch (e) {

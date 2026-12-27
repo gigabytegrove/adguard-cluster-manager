@@ -2,7 +2,7 @@ import { describe,linkReady } from './networks'
 import { containsIPv4 } from './network-address'
 import type { ComponentChildren } from 'preact'
 import { useEffect, useRef, useState } from 'preact/hooks'
-import { Any, api, can, ms, num, pct, plural, useApi, when } from '../lib'
+import { Any, api, can, policyID, ms, num, pct, plural, useApi, when } from '../lib'
 import { Button, confirmThen, Data, Facts, Glyph, Link, Notice, Page, Section, State, toast } from '../ui'
 import { eventTone, FlowMap, syncWords, totalsOf } from './shared'
 
@@ -63,8 +63,8 @@ export function Overview() {
   const q = useApi<Any>('/overview', ['cluster', 'config', 'sync', 'status', 'vip', 'event', 'update'], 30000)
   const cfg = useApi<Any>('/config', ['config'])
   const live = useLive(q.data?.networks)
-  const prot = cfg.data?.sections.protection
-  const flip = () => { const on = !prot.value.enabled; const run = async () => { await api('POST', '/config', { base: { protection: prot.revision }, changes: { protection: { enabled: on } }, message: on ? 'Protection switched on' : 'Protection switched off' }); await cfg.reload(); toast(on ? 'Protection is on again' : 'Protection is off on all nodes', on ? 'ok' : 'warn') }; on ? run().catch(e => toast(e.message, 'bad')) : confirmThen({ title: 'Switch protection off on all nodes?', body: 'Ads, malware and blocked services become reachable until you switch it on again.', action: 'Switch off', danger: true, run }) }
+  const prot = cfg.data?.sections?.protection
+  const flip = () => { const on = !prot.value.enabled; const run = async () => { await api('POST', '/config', { base: { protection: prot.revision }, changes: { protection: { enabled: on } }, message: on ? 'Protection switched on' : 'Protection switched off' }); await cfg.reload(); toast(on ? 'Protection is on again' : 'Protection is off on all nodes in this policy', on ? 'ok' : 'warn') }; on ? run().catch(e => toast(e.message, 'bad')) : confirmThen({ title: 'Switch protection off on all nodes in this policy?', body: 'Ads, malware and blocked services become reachable until you switch it on again.', action: 'Switch off', danger: true, run }) }
   return <Page title="Overview" actions={prot && <div class={'flex items-center gap-3 rounded-lg border pl-4 pr-2 py-1.5 ' + (prot.value.enabled ? 'bg-tint border-accent/30' : 'bg-errtint border-err/40')}><State t={prot.value.enabled ? 'ok' : 'bad'}>{prot.value.enabled ? 'Protection is on' : 'Protection is off'}</State>{can('operator') && <Button small onClick={flip}>{prot.value.enabled ? 'Turn off' : 'Turn on'}</Button>}</div>}><Data q={q}>{d => {
     const t = totalsOf(d.nodes), on = d.nodes.filter((n: Any) => n.online), withT = on.filter((n: Any) => n.live.totals)
     const behind = on.filter((n: Any) => n.live.sync.status !== 'synced'), res = on.filter((n: Any) => n.live.resolver.managed), updates = d.updates?.filter((u: Any) => u.update) ?? []
@@ -74,6 +74,7 @@ export function Overview() {
     const secs = d.events.items.filter((e: Any) => e.class === 'security'), ops = d.events.items.filter((e: Any) => e.class !== 'security').slice(0, 6)
     const perSec = live ? live.all.slice(-10).reduce((a, b) => a + b, 0) / 20 : 0
     return <>
+      <Readiness d={d}/>
       {dnsBad.map((n: Any) => <Notice key={n.id} t="bad" title={`DNS is not answering on ${n.name}`}>{n.live.agh.dnsError}. <Link to={'/nodes/' + n.id}>Open {n.name}</Link></Notice>)}
       {d.plan?.status === 'running' && <Notice t="wait" title="A rolling update is running"><Link to="/updates">Follow its progress</Link></Notice>}
       {d.pending > 0 && <Notice t="warn" title={`${plural(d.pending, 'change')} made directly in AdGuard Home ${d.pending > 1 ? 'are' : 'is'} waiting for review`} actions={<Link to="/sync?tab=review" class="btn btn-sm">Review now</Link>} />}
@@ -121,3 +122,27 @@ export function EventTable({ items, empty, names, brief }: { items: Any[]; empty
   return <table class="tbl"><tbody>{items.map(e => <tr key={e.id}><td class="!pr-0 whitespace-nowrap text-dim w-px">{when(e.ts)}</td><td><State t={eventTone(e.severity)}><span class="text-ink">{e.title}</span></State>{e.detail && <p class={'hint pl-[1.5rem] [overflow-wrap:anywhere] ' + (brief ? 'line-clamp-1' : '')} title={brief ? e.detail : undefined}>{e.detail}</p>}</td>{names && <td class="whitespace-nowrap">{names[e.node] ?? (Object.keys(names).length ? 'Former node' : '')}</td>}</tr>)}</tbody></table>
 }
 
+
+
+function Readiness({d}: {d:Any}) {
+ const key='agcm-readiness-'+d.cluster.id+'-'+policyID()
+ const [tested,setTested]=useState(()=>{try{return localStorage.getItem(key+'-tested')==='yes'}catch{return false}})
+ const [hidden,setHidden]=useState(()=>{try{return localStorage.getItem(key)==='hidden'}catch{return false}})
+ const nodes=d.nodes.filter((n:Any)=>(n.policyId||'default')===policyID())
+ const vips=d.vips.filter((v:Any)=>(v.vip.policyId||'default')===policyID()&&v.vip.enabled)
+ const ready=vips.filter((v:Any)=>v.owners.length>0)
+ const steps=[
+  {done:nodes.length>0,to:'/nodes',label:'Install a DNS node'},
+  {done:nodes.some((n:Any)=>n.online&&n.live?.agh.dnsOk),to:'/nodes',label:'Verify DNS resolution'},
+  {done:nodes.length>=2,to:'/nodes',label:'Add a second DNS node for redundancy'},
+  {done:d.cluster.voters>=3,to:'/cluster',label:'Use three voters for configuration availability'},
+  {done:ready.length>=2,to:'/vips',label:'Configure two working floating DNS addresses'},
+  {done:tested,to:'/vips?tab=history',label:'Test failover and DNS from a client'}
+ ]
+ if(hidden)return <div class="mb-4"><button class="hint underline" onClick={()=>{try{localStorage.removeItem(key)}catch{};setHidden(false)}}>Show setup checklist</button></div>
+ return <Section title="Get your DNS service ready" about="A single node works on its own. Add redundancy when you are ready." actions={<Button small onClick={()=>{try{localStorage.setItem(key,'hidden')}catch{};setHidden(true)}}>Dismiss</Button>}>
+  <div class="grid sm:grid-cols-2 gap-2">{steps.map(s=><Link key={s.label} to={s.to} class="flex items-center gap-2 py-1.5"><State t={s.done?'ok':'wait'}>{s.done?'Done':'Next'}</State> {s.label}</Link>)}</div>
+  <div class="mt-3"><Button small onClick={()=>{try{localStorage.setItem(key+'-tested',tested?'no':'yes')}catch{};setTested(!tested)}}>{tested?'Clear failover confirmation':'I have tested client DNS and failover'}</Button></div>
+  <p class="hint mt-3">Before changing DHCP, test both service addresses over UDP and TCP. Controlled failover is a separate manual test.</p>
+ </Section>
+}

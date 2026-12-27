@@ -2,10 +2,11 @@ import { useEffect, useState } from 'preact/hooks'
 import { Any, api, ApiError, can, useApi } from '../lib'
 import { Button, Notice, toast } from '../ui'
 
-// useSection edits one cluster-wide setting. Saving states which revision was
+// useSection edits one policy-wide setting. Saving states which revision was
 // seen, so two people can never overwrite each other silently.
-export function useSection<T = Any>(key: string) {
-  const q = useApi<Any>('/config', ['config'])
+export function useSection<T = Any>(key: string, scope?: string) {
+  const path = '/config' + (scope ? '?policy=' + encodeURIComponent(scope) : '')
+  const q = useApi<Any>(path, ['config'])
   const sec = q.data?.sections[key]
   const [draft, setDraft] = useState<T | null>(null)
   const [base, setBase] = useState(0)
@@ -24,8 +25,8 @@ export function useSection<T = Any>(key: string) {
   const save = async (value: T, message = '', done = 'Saved. The nodes are applying it') => {
     setBusy(true); setError('')
     try {
-      await api('POST', '/config', { base: { [key]: base }, changes: { [key]: value }, message })
-      const c = await api('GET', '/config')
+      await api('POST', path, { base: { [key]: base }, changes: { [key]: value }, message })
+      const c = await api('GET', path)
       setDraft(structuredClone(c.sections[key].value)); setBase(c.sections[key].revision); setStale(false)
       void q.reload(); toast(done)
       return true
@@ -43,7 +44,7 @@ export function SaveBar({ s, message }: { s: Sec; message?: string }) {
   return <div class="mt-4">
     {s.stale && <Notice t="warn" title="Someone else changed this setting" actions={<Button small onClick={s.reset}>Load their version</Button>}>Your edits are still here, but they are based on an older version.</Notice>}
     {s.error && !s.stale && <Notice t="bad" title="Nothing was changed">{s.error}</Notice>}
-    <div class="flex flex-wrap gap-2 items-center"><Button kind="primary" busy={s.busy} disabled={!s.dirty || s.stale} onClick={() => void s.save(s.value, message)}>Save for all nodes</Button>{s.dirty && <Button onClick={s.reset}>Discard</Button>}{s.dirty && <span class="hint">Unsaved changes</span>}</div>
+    <div class="flex flex-wrap gap-2 items-center"><Button kind="primary" busy={s.busy} disabled={!s.dirty || s.stale} onClick={() => void s.save(s.value, message)}>Save for this policy</Button>{s.dirty && <Button onClick={s.reset}>Discard</Button>}{s.dirty && <span class="hint">Unsaved changes</span>}</div>
   </div>
 }
 export const Overridden = ({ s }: { s: Sec }) => s.overrides.length ? <p class="hint mb-3">{s.overrides.length} node{s.overrides.length > 1 ? 's have their' : ' has its'} own value for this setting. See the node's local settings.</p> : null

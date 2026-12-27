@@ -107,12 +107,16 @@ func (a *App) webHandler() http.Handler {
 			if rank[pr.Role] < rank[role] {
 				return nil, fail(403, "Your account does not have permission to do this")
 			}
+			if scopePolicyPath(r.URL.Path) && !a.policyExists(requestedPolicy(r)) {
+				return nil, consensus.ErrNotFound
+			}
 			a.uiSeen.Store(time.Now().UnixMilli())
 			return h(w, r.WithContext(context.WithValue(r.Context(), prinKey{}, pr)))
 		})
 	}
 	a.setupRoutes(public)
 	a.apiRoutes(public, need)
+	a.policyRoutes(need)
 	m.HandleFunc("/api/", func(w http.ResponseWriter, _ *http.Request) { writeErr(w, fail(404, "Unknown address")) })
 	m.Handle("/", assets())
 	return secureHeaders(m)
@@ -638,7 +642,7 @@ func (a *App) apiRoutes(public func(string, handler), need func(string, string, 
 		a.updates.mu.Lock()
 		up := slices.Clone(a.updates.List)
 		a.updates.mu.Unlock()
-		return M{"cluster": a.clusterView(), "nodes": ns,"networks":a.serviceNetworks(), "vips": vipViews(a), "events": evs, "pending": pend, "updates": up, "plan": plan}, nil
+		return M{"cluster": a.clusterView(), "nodes": ns, "networks": a.serviceNetworks(), "vips": vipViews(a), "events": evs, "pending": pend, "updates": up, "plan": plan}, nil
 	})
 	need(V, "GET /cluster", func(http.ResponseWriter, *http.Request) (any, error) {
 		return M{"cluster": a.clusterView(), "nodes": a.nodeViews(), "vips": vipViews(a), "discovered": a.openNodes(), "autoVoters": a.settings().AutoVoters}, nil
@@ -674,7 +678,7 @@ func (a *App) apiRoutes(public func(string, handler), need func(string, string, 
 				} else {
 					used = t.UsedBy
 				}
-				out = append(out, M{"id": t.ID, "createdBy": t.CreatedBy, "createdAt": t.CreatedAt, "expiresAt": t.ExpiresAt, "usedBy": used, "role": t.Role})
+				out = append(out, M{"id": t.ID, "createdBy": t.CreatedBy, "createdAt": t.CreatedAt, "expiresAt": t.ExpiresAt, "usedBy": used, "role": t.Role, "policyId": model.PolicyID(t.PolicyID)})
 			}
 		})
 		sort.Slice(out, func(i, j int) bool { return out[i]["createdAt"].(time.Time).After(out[j]["createdAt"].(time.Time)) })
@@ -682,8 +686,10 @@ func (a *App) apiRoutes(public func(string, handler), need func(string, string, 
 	})
 	need(A, "POST /enroll-tokens", func(_ http.ResponseWriter, r *http.Request) (any, error) {
 		q, err := body[struct {
-			Minutes int
-			Role    string
+			Minutes       int
+			Role          string
+			PolicyID      string
+			NewPolicyName string
 		}](r)
 		if err != nil {
 			return nil, err
@@ -691,7 +697,7 @@ func (a *App) apiRoutes(public func(string, handler), need func(string, string, 
 		if q.Role != "" && q.Role != model.RoleVoter && q.Role != model.RoleNonVoter {
 			return nil, fail(400, "Unknown role")
 		}
-		return a.newEnrollToken(r.Context(), principalOf(r).who(), q.Minutes, q.Role)
+		return a.newEnrollToken(r.Context(), principalOf(r).who(), q.Minutes, q.Role, q.PolicyID, q.NewPolicyName)
 	})
 	need(A, "DELETE /enroll-tokens/{id}", func(_ http.ResponseWriter, r *http.Request) (any, error) {
 		_, err := a.propose(r.Context(), "enrolltoken.delete", principalOf(r).who(), consensus.Key{ID: r.PathValue("id")})
@@ -811,19 +817,39 @@ func (a *App) apiRoutes(public func(string, handler), need func(string, string, 
 	act(A, "adguard-restore", "agh.restore", "name")
 
 	// Configuration.
-	need(V, "GET /config", func(http.ResponseWriter, *http.Request) (any, error) {
+	need(V, "GET /config", func(_ http.ResponseWriter, r *http.Request) (any, error) {
 		out := M{}
 		titles := M{resolverSection: title(resolverSection)}
 		for _, s := range agh.Sections {
 			titles[s.Key] = s.Title
 		}
 		a.read(func(s *model.State) {
-			b, _ := json.Marshal(M{"revision": s.Revision, "sections": s.Sections, "overrides": s.Overrides, "pending": s.Pending, "status": s.Status, "driftPolicy": s.Settings.DriftPolicy, "titles": titles})
+			p := s.Policy(requestedPolicy(r))
+			if p == nil {
+				return
+			}
+			overrides := map[string]map[string]model.Section{}
+			pending := map[string]*model.Pending{}
+			status := map[string]*model.ApplyStatus{}
+			for _, id := range s.PolicyNodes(p.ID) {
+				if x := s.Overrides[id]; x != nil {
+					overrides[id] = x
+				}
+				if x := s.Status[id]; x != nil {
+					status[id] = x
+				}
+			}
+			for id, x := range s.Pending {
+				if model.PolicyID(x.PolicyID) == p.ID {
+					pending[id] = x
+				}
+			}
+			b, _ := json.Marshal(M{"policyId": p.ID, "policyName": p.Name, "revision": p.Revision, "sections": p.Sections, "overrides": overrides, "pending": pending, "status": status, "driftPolicy": s.Settings.DriftPolicy, "titles": titles})
 			_ = json.Unmarshal(b, &out)
 		})
 		return out, nil
 	})
-	need(V, "GET /config/capabilities", func(http.ResponseWriter, *http.Request) (any, error) {
+	need(V, "GET /config/capabilities", func(_ http.ResponseWriter, r *http.Request) (any, error) {
 		return M{"minimum": agh.MinVersion, "matrix": agh.Capabilities}, nil
 	})
 	need(O, "POST /config", func(_ http.ResponseWriter, r *http.Request) (any, error) {
@@ -837,11 +863,15 @@ func (a *App) apiRoutes(public func(string, handler), need func(string, string, 
 		}
 		return a.change(r, q.Base, q.Changes, q.Message, map[bool]string{true: "api", false: "ui"}[principalOf(r).Token])
 	})
-	need(V, "GET /config/history", func(http.ResponseWriter, *http.Request) (any, error) {
+	need(V, "GET /config/history", func(_ http.ResponseWriter, r *http.Request) (any, error) {
 		out := []M{}
 		a.read(func(s *model.State) {
-			for i := len(s.History) - 1; i >= 0; i-- {
-				h := s.History[i]
+			p := s.Policy(requestedPolicy(r))
+			if p == nil {
+				return
+			}
+			for i := len(p.History) - 1; i >= 0; i-- {
+				h := p.History[i]
 				out = append(out, M{"revision": h.Revision, "at": h.At, "by": h.By, "origin": h.Origin, "message": h.Message, "source": h.Source, "changed": h.Changed})
 			}
 		})
@@ -851,7 +881,11 @@ func (a *App) apiRoutes(public func(string, handler), need func(string, string, 
 		n, _ := strconv.ParseUint(r.PathValue("rev"), 10, 64)
 		var out json.RawMessage
 		a.read(func(s *model.State) {
-			for _, h := range s.History {
+			p := s.Policy(requestedPolicy(r))
+			if p == nil {
+				return
+			}
+			for _, h := range p.History {
 				if h.Revision == n {
 					out, _ = json.Marshal(h)
 				}
@@ -870,11 +904,15 @@ func (a *App) apiRoutes(public func(string, handler), need func(string, string, 
 		target := map[string]json.RawMessage{}
 		found := false
 		a.read(func(s *model.State) {
-			for k, v := range s.Sections {
+			p := s.Policy(requestedPolicy(r))
+			if p == nil {
+				return
+			}
+			for k, v := range p.Sections {
 				target[k] = v.Value
 			}
-			for i := len(s.History) - 1; i >= 0; i-- { // walk back from now, undoing each revision
-				h := s.History[i]
+			for i := len(p.History) - 1; i >= 0; i-- { // walk back from now, undoing each revision
+				h := p.History[i]
 				if h.Revision == q.Revision {
 					found = true
 					break
@@ -898,8 +936,8 @@ func (a *App) apiRoutes(public func(string, handler), need func(string, string, 
 		var cur uint64
 		over := false
 		a.read(func(s *model.State) {
-			if x := s.Pending[r.PathValue("id")]; x != nil {
-				p, cur = *x, s.Sections[x.Section].Revision
+			if x := s.Pending[r.PathValue("id")]; x != nil && model.PolicyID(x.PolicyID) == requestedPolicy(r) {
+				p, cur = *x, s.Policy(x.PolicyID).Sections[x.Section].Revision
 				_, over = s.Overrides[x.Node][x.Section]
 			}
 		})
@@ -910,7 +948,7 @@ func (a *App) apiRoutes(public func(string, handler), need func(string, string, 
 		switch q.Action {
 		case "accept":
 			if over {
-				_, err = a.propose(r.Context(), "override.put", w, consensus.Override{Node: p.Node, Section: p.Section, Value: p.LocalValue})
+				_, err = a.propose(r.Context(), "override.put", w, consensus.Override{PolicyID: requestedPolicy(r), Node: p.Node, Section: p.Section, Value: p.LocalValue})
 				if err == nil {
 					_, err = a.propose(r.Context(), "pending.resolve", w, consensus.Resolve{ID: p.ID, Status: "accepted"})
 				}
@@ -919,10 +957,10 @@ func (a *App) apiRoutes(public func(string, handler), need func(string, string, 
 			if cur != p.ClusterRev {
 				return nil, fail(409, "The cluster value changed again. Review the updated difference")
 			}
-			_, err = a.propose(r.Context(), "config.propose", w, consensus.Propose{Base: map[string]uint64{p.Section: cur}, Changes: map[string]json.RawMessage{p.Section: p.LocalValue}, Pending: p.ID,
+			_, err = a.propose(r.Context(), "config.propose", w, consensus.Propose{PolicyID: p.PolicyID, ExpectedNode: p.Node, Base: map[string]uint64{p.Section: cur}, Changes: map[string]json.RawMessage{p.Section: p.LocalValue}, Pending: p.ID,
 				Message: title(p.Section) + " accepted from " + a.nodeName(p.Node), Source: "import"})
 		case "override":
-			if _, err = a.propose(r.Context(), "override.put", w, consensus.Override{Node: p.Node, Section: p.Section, Value: p.LocalValue}); err == nil {
+			if _, err = a.propose(r.Context(), "override.put", w, consensus.Override{PolicyID: requestedPolicy(r), Node: p.Node, Section: p.Section, Value: p.LocalValue}); err == nil {
 				_, err = a.propose(r.Context(), "pending.resolve", w, consensus.Resolve{ID: p.ID, Status: "accepted"})
 			}
 		case "reject":
@@ -940,17 +978,24 @@ func (a *App) apiRoutes(public func(string, handler), need func(string, string, 
 		if v, err = normalizeSection(r.PathValue("section"), v); err != nil {
 			return nil, err
 		}
-		_, err = a.propose(r.Context(), "override.put", principalOf(r).who(), consensus.Override{Node: r.PathValue("node"), Section: r.PathValue("section"), Value: v})
+		_, err = a.propose(r.Context(), "override.put", principalOf(r).who(), consensus.Override{PolicyID: requestedPolicy(r), Node: r.PathValue("node"), Section: r.PathValue("section"), Value: v})
 		return okay, err
 	})
 	need(O, "DELETE /config/overrides/{node}/{section}", func(_ http.ResponseWriter, r *http.Request) (any, error) {
-		_, err := a.propose(r.Context(), "override.delete", principalOf(r).who(), consensus.Override{Node: r.PathValue("node"), Section: r.PathValue("section")})
+		if requestedPolicy(r) != model.DefaultPolicyID {
+			return nil, fail(400, "Only the default policy supports overrides")
+		}
+		_, err := a.propose(r.Context(), "override.delete", principalOf(r).who(), consensus.Override{PolicyID: requestedPolicy(r), Node: r.PathValue("node"), Section: r.PathValue("section")})
 		return okay, err
 	})
 
 	// Synchronization.
 	need(V, "GET /sync", func(_ http.ResponseWriter, r *http.Request) (any, error) {
-		return collect(fan[[]store.SyncTx](a, r.Context(), nil, "sync.list", page{Before: qInt(r, "before"), Limit: 100}), func(x, y store.SyncTx) bool { return x.Started > y.Started }, 100), nil
+		rs := fan[[]store.SyncTx](a, r.Context(), nil, "sync.list", page{Before: qInt(r, "before"), Limit: 100})
+		for i := range rs {
+			rs[i].Data = slices.DeleteFunc(rs[i].Data, func(t store.SyncTx) bool { return model.PolicyID(t.PolicyID) != requestedPolicy(r) })
+		}
+		return collect(rs, func(x, y store.SyncTx) bool { return x.Started > y.Started }, 100), nil
 	})
 	need(V, "GET /sync/{node}/{id}", func(_ http.ResponseWriter, r *http.Request) (any, error) {
 		var t store.SyncTx
@@ -960,7 +1005,7 @@ func (a *App) apiRoutes(public func(string, handler), need func(string, string, 
 		return &t, a.call(r.Context(), r.PathValue("node"), "sync.get", page{ID: r.PathValue("id")}, &t)
 	})
 	need(O, "POST /sync/run", func(_ http.ResponseWriter, r *http.Request) (any, error) {
-		return fan[bool](a, r.Context(), nil, "sync.run", nil), nil
+		return policyFan[bool](a, r, "sync.run", nil), nil
 	})
 
 	// Queries.
@@ -991,28 +1036,27 @@ func (a *App) apiRoutes(public func(string, handler), need func(string, string, 
 
 	// Filtering, records, clients.
 	need(V, "GET /filters", func(_ http.ResponseWriter, r *http.Request) (any, error) {
-		return M{"nodes": fan[agh.FilterStatus](a, r.Context(), nil, "filters", nil), "presets": security.Presets}, nil
+		return M{"nodes": policyFan[agh.FilterStatus](a, r, "filters", nil), "presets": security.Presets}, nil
 	})
 	need(V, "GET /filters/catalog", func(_ http.ResponseWriter, _ *http.Request) (any, error) {
 		return catalogView(), nil
 	})
 	need(O, "POST /filters/refresh", func(_ http.ResponseWriter, r *http.Request) (any, error) {
-		return fan[M](a, r.Context(), nil, "filters.refresh", nil), nil
+		return policyFan[M](a, r, "filters.refresh", nil), nil
 	})
 	need(O, "POST /filters/validate", func(_ http.ResponseWriter, r *http.Request) (any, error) {
 		q, err := body[struct{ URL string }](r)
 		if err != nil {
 			return nil, err
 		}
-		return a.validateFeed(r.Context(), q.URL)
+		return a.validateFeed(r.Context(), q.URL, requestedPolicy(r))
 	})
 	need(V, "GET /filters/check", func(_ http.ResponseWriter, r *http.Request) (any, error) {
-		var out M
 		q := url.Values{"name": {r.URL.Query().Get("name")}}
 		if c := r.URL.Query().Get("client"); c != "" {
 			q.Set("client", c)
 		}
-		return &out, a.client().Do(r.Context(), "GET", "/filtering/check_host?"+q.Encode(), nil, &out)
+		return a.checkPolicyDomain(r.Context(), requestedPolicy(r), q.Encode())
 	})
 	need(V, "GET /services", func(_ http.ResponseWriter, r *http.Request) (any, error) {
 		var v struct {
@@ -1025,7 +1069,7 @@ func (a *App) apiRoutes(public func(string, handler), need func(string, string, 
 		return &v, a.client().Do(r.Context(), "GET", "/blocked_services/all", nil, &v)
 	})
 	need(V, "GET /clients/discovered", func(_ http.ResponseWriter, r *http.Request) (any, error) {
-		return fan[M](a, r.Context(), nil, "clients.auto", nil), nil
+		return policyFan[M](a, r, "clients.auto", nil), nil
 	})
 
 	// Security, history.
@@ -1037,29 +1081,39 @@ func (a *App) apiRoutes(public func(string, handler), need func(string, string, 
 	})
 
 	// Virtual addresses.
-	need(V,"GET /networks",func(_ http.ResponseWriter,r *http.Request)(any,error){return a.serviceNetworks(),nil})
- need(A,"PUT /networks/{id}",func(_ http.ResponseWriter,r *http.Request)(any,error){
- if !a.networkReady(){return nil,fail(409,"Upgrade all nodes to 1.0.6 before changing service networks")}
- n,err:=body[model.ServiceNetwork](r)
- if err!=nil{return nil,err}
- n.ID=r.PathValue("id")
- if n.ID=="new"{n.ID=secret.ID("net")}else if _,ok:=a.serviceNetworks()[n.ID];!ok{return nil,consensus.ErrNotFound}
- _,err=a.propose(r.Context(),"network.put",principalOf(r).who(),n)
- return M{"id":n.ID},err
- })
- need(A,"DELETE /networks/{id}",func(_ http.ResponseWriter,r *http.Request)(any,error){
- if !a.networkReady(){return nil,fail(409,"Upgrade all nodes to 1.0.6")}
- _,err:=a.propose(r.Context(),"network.delete",principalOf(r).who(),consensus.Key{ID:r.PathValue("id")})
- return okay,err
- })
- need(V, "GET /vips", func(_ http.ResponseWriter, r *http.Request) (any, error) {
+	need(V, "GET /networks", func(_ http.ResponseWriter, r *http.Request) (any, error) { return a.serviceNetworks(), nil })
+	need(A, "PUT /networks/{id}", func(_ http.ResponseWriter, r *http.Request) (any, error) {
+		if !a.networkReady() {
+			return nil, fail(409, "Upgrade all nodes to 1.0.6 before changing service networks")
+		}
+		n, err := body[model.ServiceNetwork](r)
+		if err != nil {
+			return nil, err
+		}
+		n.ID = r.PathValue("id")
+		if n.ID == "new" {
+			n.ID = secret.ID("net")
+		} else if _, ok := a.serviceNetworks()[n.ID]; !ok {
+			return nil, consensus.ErrNotFound
+		}
+		_, err = a.propose(r.Context(), "network.put", principalOf(r).who(), n)
+		return M{"id": n.ID}, err
+	})
+	need(A, "DELETE /networks/{id}", func(_ http.ResponseWriter, r *http.Request) (any, error) {
+		if !a.networkReady() {
+			return nil, fail(409, "Upgrade all nodes to 1.0.6")
+		}
+		_, err := a.propose(r.Context(), "network.delete", principalOf(r).who(), consensus.Key{ID: r.PathValue("id")})
+		return okay, err
+	})
+	need(V, "GET /vips", func(_ http.ResponseWriter, r *http.Request) (any, error) {
 		rs := fan[[]store.VIPEvent](a, r.Context(), nil, "vip.events", page{Limit: 100})
 		for i := range rs {
 			for j := range rs[i].Data {
 				rs[i].Data[j].Node = rs[i].Node
 			}
 		}
-		return M{"networks":a.serviceNetworks(),"vips": vipViews(a), "nodes": a.nodeViews(), "events": collect(rs, func(x, y store.VIPEvent) bool { return x.TS > y.TS }, 200)}, nil
+		return M{"networks": a.serviceNetworks(), "vips": vipViews(a), "nodes": a.nodeViews(), "events": collect(rs, func(x, y store.VIPEvent) bool { return x.TS > y.TS }, 200)}, nil
 	})
 	need(A, "PUT /vips/{id}", func(_ http.ResponseWriter, r *http.Request) (any, error) {
 		v, err := body[model.VIP](r)
@@ -1067,20 +1121,24 @@ func (a *App) apiRoutes(public func(string, handler), need func(string, string, 
 			return nil, err
 		}
 		v.ID = r.PathValue("id")
-        creating := v.ID == "new"
+		creating := v.ID == "new"
 		if creating {
 			v.ID = secret.ID("vip")
 		} else if len(v.ID) != 20 || !strings.HasPrefix(v.ID, "vip_") {
 			return nil, consensus.ErrNotFound
 		}
 		nodes := map[string]*model.Node{}
-        var networks map[string]model.ServiceNetwork
-        var old model.VIP
-        var groups []model.VIP
+		var networks map[string]model.ServiceNetwork
+		var old model.VIP
+		var groups []model.VIP
 		a.read(func(s *model.State) {
-            networks = snapshotNetworks(s)
-            if x := s.VIPs[v.ID]; x != nil { old = cloneVIP(*x) }
-            for _, x := range s.VIPs { groups = append(groups, cloneVIP(*x)) }
+			networks = snapshotNetworks(s)
+			if x := s.VIPs[v.ID]; x != nil {
+				old = cloneVIP(*x)
+			}
+			for _, x := range s.VIPs {
+				groups = append(groups, cloneVIP(*x))
+			}
 			for k, n := range s.Nodes {
 				x := *n
 				nodes[k] = &x
@@ -1089,17 +1147,23 @@ func (a *App) apiRoutes(public func(string, handler), need func(string, string, 
 		if v.AutoMembers && !a.autoVIPReady() {
 			return nil, fail(409, "Update all cluster nodes before enabling automatic virtual address membership.")
 		}
-        if err = prepareServiceVIP(&v, old, networks, nodes, groups, creating); err != nil { return nil, err }
+		if err = prepareServiceVIP(&v, old, networks, nodes, groups, creating); err != nil {
+			return nil, err
+		}
 		if err = vip.Validate(&v, nodes); err != nil {
 			return nil, err
 		}
-		if v.NetworkID!=""&&!a.networkReady(){return nil,fail(409,"Upgrade all nodes to 1.0.6")}
- if err = a.vipFits(v); err != nil {
+		if v.NetworkID != "" && !a.networkReady() {
+			return nil, fail(409, "Upgrade all nodes to 1.0.6")
+		}
+		if err = a.vipFits(v); err != nil {
 			return nil, err
 		}
-        if v.NetworkID != "" && v.Enabled && (!old.Enabled || old.NetworkID != v.NetworkID || old.Address != v.Address || !sameVIPBindings(old.Members,v.Members)) {
-            if err = a.verifyServiceVIP(r.Context(),v); err != nil { return nil,err }
-        }
+		if v.NetworkID != "" && v.Enabled && (!old.Enabled || old.NetworkID != v.NetworkID || old.Address != v.Address || !sameVIPBindings(old.Members, v.Members)) {
+			if err = a.verifyServiceVIP(r.Context(), v); err != nil {
+				return nil, err
+			}
+		}
 		_, err = a.propose(r.Context(), "vip.put", principalOf(r).who(), v)
 		return M{"id": v.ID}, err
 	})
@@ -1194,11 +1258,12 @@ func (a *App) apiRoutes(public func(string, handler), need func(string, string, 
 	})
 	need(A, "POST /backups/restore", func(_ http.ResponseWriter, r *http.Request) (any, error) {
 		q, err := body[struct {
-			Name       string
-			Data       string // base64 of an uploaded file, used instead of Name
-			Passphrase string
-			Sections   []string // empty only previews
-			Settings   bool
+			Name         string
+			Data         string // base64 of an uploaded file, used instead of Name
+			Passphrase   string
+			Sections     []string // empty only previews
+			Settings     bool
+			SourcePolicy string
 		}](r)
 		if err != nil {
 			return nil, err
@@ -1221,17 +1286,42 @@ func (a *App) apiRoutes(public func(string, handler), need func(string, string, 
 		if err != nil {
 			return nil, err
 		}
+		sources := []M{{"id": model.DefaultPolicyID, "name": "Default"}}
+		for id, p := range ex.Policies {
+			sources = append(sources, M{"id": id, "name": p.Name})
+		}
+		source := model.PolicyID(q.SourcePolicy)
+		if q.SourcePolicy == "" {
+			source = requestedPolicy(r)
+			if source != model.DefaultPolicyID && ex.Policies[source] == nil {
+				if len(q.Sections) > 0 {
+					return nil, fail(400, "Explicitly select a source policy to restore into a different policy")
+				}
+				source = model.DefaultPolicyID
+			}
+		}
+		if source != model.DefaultPolicyID {
+			p := ex.Policies[source]
+			if p == nil {
+				return nil, fail(400, "This backup has no matching policy; select a source policy")
+			}
+			ex.Sections = p.Values()
+		}
 		diff := []Difference{}
 		a.read(func(s *model.State) {
+			p := s.Policy(requestedPolicy(r))
+			if p == nil {
+				return
+			}
 			for k, v := range ex.Sections {
-				if c := s.Sections[k]; string(c.Value) != string(v) {
+				if c := p.Sections[k]; string(c.Value) != string(v) {
 					diff = append(diff, Difference{k, title(k), c.Value, v})
 				}
 			}
 		})
 		sort.Slice(diff, func(i, j int) bool { return diff[i].Section < diff[j].Section })
 		if len(q.Sections) == 0 && !q.Settings {
-			return M{"manifest": man, "differences": diff}, nil
+			return M{"manifest": man, "differences": diff, "policies": sources, "sourcePolicy": source, "targetPolicy": requestedPolicy(r)}, nil
 		}
 		ch := map[string]json.RawMessage{}
 		for _, k := range q.Sections {
@@ -1248,6 +1338,9 @@ func (a *App) apiRoutes(public func(string, handler), need func(string, string, 
 			if _, err = a.propose(r.Context(), "settings.put", principalOf(r).who(), ex.Settings); err != nil {
 				return nil, err
 			}
+		}
+		if len(ch) == 0 {
+			return okay, nil
 		}
 		return a.change(r, nil, ch, "Restored from backup of "+man.CreatedAt.Format("2 Jan 2006 15:04"), "restore")
 	})
@@ -1280,7 +1373,9 @@ func (a *App) apiRoutes(public func(string, handler), need func(string, string, 
 			return nil, fail(409, "No update is running")
 		}
 		for _, step := range p.Steps {
-			if step.Status == "running" && isOSAction(step.Component) { return nil, fail(409, "OS maintenance is running; wait until the current node has recovered") }
+			if step.Status == "running" && isOSAction(step.Component) {
+				return nil, fail(409, "OS maintenance is running; wait until the current node has recovered")
+			}
 		}
 		p.Status = "cancelled"
 		_, err := a.propose(r.Context(), "plan.put", principalOf(r).who(), p)
@@ -1389,7 +1484,7 @@ func (a *App) change(r *http.Request, base map[string]uint64, ch map[string]json
 	if len(msg) > 300 {
 		msg = msg[:300]
 	}
-	d, err := a.propose(r.Context(), "config.propose", principalOf(r).who(), consensus.Propose{Base: base, Changes: ch, Message: msg, Source: source})
+	d, err := a.propose(r.Context(), "config.propose", principalOf(r).who(), consensus.Propose{PolicyID: requestedPolicy(r), Base: base, Changes: ch, Message: msg, Source: source})
 	if err != nil {
 		return nil, err
 	}
@@ -1404,10 +1499,20 @@ func (a *App) transfer(ctx context.Context, id string) error {
 	return a.call(ctx, c.Leader(), "transfer", map[string]string{"id": id}, nil)
 }
 
-func (a *App) newEnrollToken(ctx context.Context, w who, minutes int, role string) (any, error) {
+func (a *App) newEnrollToken(ctx context.Context, w who, minutes int, role, policyID, newPolicyName string) (any, error) {
 	minutes = min(max(minutes, 5), 7*24*60)
 	key := secret.Token(32)
-	t := model.EnrollToken{ID: secret.ID("tok"), Hash: secret.Hash(key), Role: role, CreatedBy: w.Name, CreatedAt: time.Now().UTC(), ExpiresAt: time.Now().UTC().Add(time.Duration(minutes) * time.Minute)}
+	newPolicyName = strings.TrimSpace(newPolicyName)
+	if newPolicyName != "" {
+		if len(newPolicyName) > 64 {
+			return nil, fail(400, "Policy name must be at most 64 characters")
+		}
+		policyID = secret.ID("pol")
+	}
+	if policyID == model.DefaultPolicyID {
+		policyID = ""
+	}
+	t := model.EnrollToken{PolicyID: policyID, NewPolicyName: newPolicyName, ID: secret.ID("tok"), Hash: secret.Hash(key), Role: role, CreatedBy: w.Name, CreatedAt: time.Now().UTC(), ExpiresAt: time.Now().UTC().Add(time.Duration(minutes) * time.Minute)}
 	b := tokenBody{ID: t.ID, Key: key}
 	a.read(func(s *model.State) {
 		c, err := pkiFingerprint(s.Cluster.CACert)
@@ -1429,34 +1534,46 @@ func (a *App) newEnrollToken(ctx context.Context, w who, minutes int, role strin
 // with management addresses. Disabled service VIPs may be staged while links
 // are being provisioned.
 func (a *App) vipFits(v model.VIP) error {
- network := a.serviceNetworks()[v.NetworkID]
- if v.NetworkID != "" {
-  if err := network.CheckVIP(v); err != nil { return err }
-  if !v.Enabled { return nil }
- }
- _, want, err := net.ParseCIDR(v.Address)
- if err != nil { return err }
- ip := strings.SplitN(v.Address, "/", 2)[0]
- for _, m := range v.Members {
-  p, ok := a.peerState(m.Node)
-  if !ok || p.Live == nil {
-   if v.NetworkID != "" { return fmt.Errorf("%s: service interface status is unavailable; retry when the node returns, or save this VIP disabled",a.nodeName(m.Node)) }
-   continue
-  }
-  on := false
-  for _, i := range p.Live.Interfaces {
-   if x := net.ParseIP(i.Address); i.Interface == m.Interface && x != nil && want.Contains(x) && i.Up { on = true }
-   if i.Address == ip && (!slices.Contains(p.Live.VIP.Owned, v.ID) || i.Interface != m.Interface) {
-    return fmt.Errorf("%s already uses %s as its own address",a.nodeName(m.Node),ip)
-   }
-  }
-  if v.NetworkID != "" {
-   if err := serviceAddressReady(network,m.Node,p.Live.Interfaces);err != nil {return fmt.Errorf("%s: %w",a.nodeName(m.Node),err)}
-  } else if !on {
-   return fmt.Errorf("%s is not on interface %s of %s. For another subnet or VLAN, create or select a service network and assign its node interfaces first",v.Address,m.Interface,a.nodeName(m.Node))
-  }
- }
- return nil
+	network := a.serviceNetworks()[v.NetworkID]
+	if v.NetworkID != "" {
+		if err := network.CheckVIP(v); err != nil {
+			return err
+		}
+		if !v.Enabled {
+			return nil
+		}
+	}
+	_, want, err := net.ParseCIDR(v.Address)
+	if err != nil {
+		return err
+	}
+	ip := strings.SplitN(v.Address, "/", 2)[0]
+	for _, m := range v.Members {
+		p, ok := a.peerState(m.Node)
+		if !ok || p.Live == nil {
+			if v.NetworkID != "" {
+				return fmt.Errorf("%s: service interface status is unavailable; retry when the node returns, or save this VIP disabled", a.nodeName(m.Node))
+			}
+			continue
+		}
+		on := false
+		for _, i := range p.Live.Interfaces {
+			if x := net.ParseIP(i.Address); i.Interface == m.Interface && x != nil && want.Contains(x) && i.Up {
+				on = true
+			}
+			if i.Address == ip && (!slices.Contains(p.Live.VIP.Owned, v.ID) || i.Interface != m.Interface) {
+				return fmt.Errorf("%s already uses %s as its own address", a.nodeName(m.Node), ip)
+			}
+		}
+		if v.NetworkID != "" {
+			if err := serviceAddressReady(network, m.Node, p.Live.Interfaces); err != nil {
+				return fmt.Errorf("%s: %w", a.nodeName(m.Node), err)
+			}
+		} else if !on {
+			return fmt.Errorf("%s is not on interface %s of %s. For another subnet or VLAN, create or select a service network and assign its node interfaces first", v.Address, m.Interface, a.nodeName(m.Node))
+		}
+	}
+	return nil
 }
 
 // moveVIP performs a controlled failover to a healthy member.
@@ -1475,16 +1592,28 @@ func (a *App) moveVIP(ctx context.Context, w who, id, to string) (any, error) {
 	if !ok || p.Live == nil || !p.Live.AGH.DNSOK {
 		return nil, fail(409, "That node is not answering DNS")
 	}
-	maint := false
-	a.read(func(s *model.State) { maint = s.Nodes[to] != nil && s.Nodes[to].Maintenance })
+	maint, eligible := false, false
+	a.read(func(s *model.State) {
+		if n := s.Nodes[to]; n != nil {
+			maint = n.Maintenance
+			eligible = model.PolicyID(n.PolicyID) == model.PolicyID(v.PolicyID) && (n.PolicyID == "" || (s.Status[to] != nil && model.PolicyID(s.Status[to].PolicyID) == model.PolicyID(n.PolicyID) && s.Status[to].Status == "applied" && s.Status[to].Revision > 0))
+		}
+	})
+	if !eligible {
+		return nil, fail(409, "That node has not applied the virtual address’s DNS policy")
+	}
 	if maint {
 		return nil, fail(409, "That node is in maintenance mode")
 	}
-    if v.NetworkID != "" {
-        var result serviceCheck
-        if err := a.call(ctx,to,"network.check",serviceCheckRequest{ID:v.NetworkID},&result);err != nil {return nil,err}
-        if !result.Ready {return nil,fail(409,result.Error)}
-    }
+	if v.NetworkID != "" {
+		var result serviceCheck
+		if err := a.call(ctx, to, "network.check", serviceCheckRequest{ID: v.NetworkID}, &result); err != nil {
+			return nil, err
+		}
+		if !result.Ready {
+			return nil, fail(409, result.Error)
+		}
+	}
 	if err := vip.Prefer(&v, to); err != nil {
 		return nil, err
 	}
@@ -1524,7 +1653,7 @@ func (a *App) moveVIP(ctx context.Context, w who, id, to string) (any, error) {
 	return nil, errors.New("the address did not move in time; check the health of the target node")
 }
 
-func (a *App) validateFeed(ctx context.Context, u string) (any, error) {
+func (a *App) validateFeed(ctx context.Context, u, policyID string) (any, error) {
 	x, err := url.Parse(u)
 	if err != nil || x.Scheme != "https" && x.Scheme != "http" || x.Host == "" {
 		return nil, fail(400, "Enter a web address")
@@ -1574,7 +1703,9 @@ func (a *App) validateFeed(ctx context.Context, u string) (any, error) {
 	a.read(func(s *model.State) {
 		for _, k := range []string{"blocklists", "allowlists"} {
 			var ls []agh.List
-			_ = json.Unmarshal(s.Sections[k].Value, &ls)
+			if p := s.Policy(policyID); p != nil {
+				_ = json.Unmarshal(p.Sections[k].Value, &ls)
+			}
 			for _, l := range ls {
 				if sameFeed(l.URL, u) {
 					dup = l.Name
@@ -1604,8 +1735,8 @@ func (a *App) bundle(ctx context.Context) ([]byte, error) {
 	}
 	put("cluster.json", a.clusterView())
 	put("nodes.json", a.nodeViews())
-	put("networks.json",a.serviceNetworks())
- put("vips.json", vipViews(a))
+	put("networks.json", a.serviceNetworks())
+	put("vips.json", vipViews(a))
 	put("settings.json", publicSettings(a.settings()))
 	put("events.json", fan[[]store.Event](a, ctx, nil, "events", page{Limit: 500}))
 	put("sync.json", fan[[]store.SyncTx](a, ctx, nil, "sync.list", page{Limit: 100}))
@@ -1761,4 +1892,3 @@ func (a *App) followPeer(ctx context.Context, id string, each func(store.Query),
 		each(q)
 	}
 }
-

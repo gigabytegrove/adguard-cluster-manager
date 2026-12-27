@@ -224,14 +224,18 @@ func decodeToken(s string) (t tokenBody, err error) {
 
 type (
 	enrollAsk struct {
-		ID      string      `json:"id"`
-		Key     string      `json:"key"`
-		Node    *model.Node `json:"node,omitempty"`
-		CSR     string      `json:"csr,omitempty"`
-		Hosts   []string    `json:"hosts,omitempty"`
-		Version string      `json:"version"`
+		Seed            map[string]json.RawMessage `json:"seed,omitempty"`
+		PreviewRevision uint64                     `json:"previewRevision,omitempty"`
+		ID              string                     `json:"id"`
+		Key             string                     `json:"key"`
+		Node            *model.Node                `json:"node,omitempty"`
+		CSR             string                     `json:"csr,omitempty"`
+		Hosts           []string                   `json:"hosts,omitempty"`
+		Version         string                     `json:"version"`
 	}
 	enrollPreview struct {
+		NewPolicy   bool                       `json:"newPolicy"`
+		PolicyName  string                     `json:"policyName"`
 		ClusterID   string                     `json:"clusterId"`
 		ClusterName string                     `json:"clusterName"`
 		Nodes       []string                   `json:"nodes"`
@@ -262,7 +266,7 @@ func (a *App) enrollHandler() http.Handler {
 				return
 			}
 			var q enrollAsk
-			if err := json.NewDecoder(io.LimitReader(r.Body, 1<<20)).Decode(&q); err != nil {
+			if err := json.NewDecoder(io.LimitReader(r.Body, 32<<20)).Decode(&q); err != nil {
 				fail(400, errors.New("invalid request"))
 				return
 			}
@@ -274,13 +278,25 @@ func (a *App) enrollHandler() http.Handler {
 					err = errors.New("the enrollment token is invalid, expired or already used")
 					return
 				}
+				pol := s.Policy(t.PolicyID)
+				if t.NewPolicyName != "" {
+					pol = &model.DNSPolicy{ID: t.PolicyID, Name: t.NewPolicyName}
+				}
+				if pol == nil {
+					err = errors.New("the token's DNS policy no longer exists")
+					return
+				}
+				if (s.PolicyMode || len(s.Policies) > 0 || pol.ID != model.DefaultPolicyID) && !model.SupportsPolicies(q.Version) {
+					err = errors.New("update the joining node to 1.1.0 or newer")
+					return
+				}
 				if !final {
-					p := enrollPreview{ClusterID: s.Cluster.ID, ClusterName: s.Cluster.Name, Revision: s.Revision, Sections: map[string]json.RawMessage{}, Version: brand.Version}
+					p := enrollPreview{ClusterID: s.Cluster.ID, ClusterName: s.Cluster.Name, Revision: pol.Revision, PolicyName: pol.Name, NewPolicy: t.NewPolicyName != "", Sections: map[string]json.RawMessage{}, Version: brand.Version}
 					for _, n := range s.Nodes {
 						p.Nodes = append(p.Nodes, n.Name)
 					}
 					slices.Sort(p.Nodes)
-					for k, v := range s.Sections {
+					for k, v := range pol.Sections {
 						p.Sections[k] = v.Value
 					}
 					out = p
@@ -344,7 +360,24 @@ func (a *App) enroll(ctx context.Context, q enrollAsk) (*enrollReply, error) {
 	}
 	x := model.Node{ID: n.ID, Name: n.Name, ClusterAddr: n.ClusterAddr, MgmtAddr: n.MgmtAddr, OS: n.OS, Arch: n.Arch, Version: n.Version, VIPCapable: n.VIPCapable, VIPReason: n.VIPReason,
 		CertFP: pki.Fingerprint(c), CertExpires: c.NotAfter, JoinedAt: time.Now().UTC(), LocalSections: []string{}}
-	if _, err = a.propose(ctx, "node.enroll", who{Name: "enrollment", IP: hostOf(n.ClusterAddr)}, consensus.Enroll{TokenID: q.ID, Hash: secret.Hash(q.Key), Node: x}); err != nil {
+	if len(q.Seed) > 0 {
+		for _, section := range agh.Sections {
+			if q.Seed[section.Key] == nil {
+				return nil, fmt.Errorf("missing adopted section %s", section.Key)
+			}
+		}
+		if q.Seed[resolverSection] == nil {
+			return nil, errors.New("missing resolver policy")
+		}
+		for k, v := range q.Seed {
+			n, e := normalizeSection(k, v)
+			if e != nil {
+				return nil, e
+			}
+			q.Seed[k] = n
+		}
+	}
+	if _, err = a.propose(ctx, "node.enroll", who{Name: "enrollment", IP: hostOf(n.ClusterAddr)}, consensus.Enroll{TokenID: q.ID, Hash: secret.Hash(q.Key), Node: x, Seed: q.Seed, PreviewRevision: q.PreviewRevision}); err != nil {
 		return nil, err
 	}
 	r.ClusterID, r.CA, r.Cert = cl.ID, cl.CACert, string(crt)
@@ -422,7 +455,7 @@ func (a *App) previewJoin(ctx context.Context, q SetupRequest) (map[string]any, 
 			}
 		}
 	}
-	return map[string]any{"clusterName": p.ClusterName, "nodes": p.Nodes, "revision": p.Revision, "address": ad, "differences": diff, "version": p.Version}, nil
+	return map[string]any{"clusterName": p.ClusterName, "policyName": p.PolicyName, "newPolicy": p.NewPolicy, "nodes": p.Nodes, "revision": p.Revision, "address": ad, "differences": diff, "version": p.Version}, nil
 }
 
 func cfgWithBinary(b string) *nodecfgConfig { c := &nodecfgConfig{}; c.Resolver.Binary = b; return c }
@@ -567,7 +600,14 @@ func (a *App) runSetup(ctx context.Context, q SetupRequest) (err error) {
 			}
 		}
 		s.step("Joining " + preview.ClusterName)
-		err = a.joinCluster(ctx, q, token)
+		var seed map[string]json.RawMessage
+		if preview.NewPolicy {
+			seed = local
+			pol := resolver.Default()
+			pol.LocalRecords = []resolver.Record{}
+			seed[resolverSection] = agh.Canon(pol)
+		}
+		err = a.joinCluster(ctx, q, token, seed, preview.Revision)
 	}
 	if err != nil {
 		return err
@@ -685,7 +725,7 @@ func (a *App) createCluster(ctx context.Context, q SetupRequest, local map[strin
 	}
 }
 
-func (a *App) joinCluster(ctx context.Context, q SetupRequest, t tokenBody) error {
+func (a *App) joinCluster(ctx context.Context, q SetupRequest, t tokenBody, seed map[string]json.RawMessage, revision uint64) error {
 	csr, key, err := pki.NewCSR(a.Cfg.NodeID)
 	if err != nil {
 		return err
@@ -693,7 +733,7 @@ func (a *App) joinCluster(ctx context.Context, q SetupRequest, t tokenBody) erro
 	ok, why := a.vip.Supported()
 	n := model.Node{ID: a.Cfg.NodeID, Name: q.NodeName, ClusterAddr: a.Cfg.ClusterAddr, MgmtAddr: a.Cfg.MgmtAddr, OS: runtime.GOOS, Arch: platform.Arch(), Version: brand.Version, VIPCapable: ok, VIPReason: why}
 	var r enrollReply
-	if _, err = askCluster(ctx, t, q.JoinAddress, "/enroll/complete", enrollAsk{ID: t.ID, Key: t.Key, Node: &n, CSR: string(csr), Hosts: append(localHosts(), q.NodeName, q.Address), Version: brand.Version}, &r); err != nil {
+	if _, err = askCluster(ctx, t, q.JoinAddress, "/enroll/complete", enrollAsk{ID: t.ID, Key: t.Key, Node: &n, Seed: seed, PreviewRevision: revision, CSR: string(csr), Hosts: append(localHosts(), q.NodeName, q.Address), Version: brand.Version}, &r); err != nil {
 		return err
 	}
 	if err = errors.Join(a.saveIdentity([]byte(r.CA), []byte(r.Cert), key), secret.WriteFile(a.file("cluster.key"), r.ClusterKey, 0o600)); err != nil {

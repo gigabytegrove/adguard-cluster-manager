@@ -114,6 +114,10 @@ func open(path string) (*DB, error) {
 			return fail(err)
 		}
 	}
+	// Additive table: legacy versions can still read and write sync_tx.
+	if _, err = w.Exec("CREATE TABLE IF NOT EXISTS sync_policy(tx TEXT PRIMARY KEY REFERENCES sync_tx(id) ON DELETE CASCADE, policy_id TEXT NOT NULL)"); err != nil {
+		return fail(err)
+	}
 	r, err := sql.Open("sqlite", dsn(path, "&_pragma=query_only(1)"))
 	if err != nil {
 		return fail(err)
@@ -364,6 +368,7 @@ type SyncDiff struct {
 	Error    string `json:"error,omitempty"`
 }
 type SyncTx struct {
+	PolicyID string     `json:"policyId,omitempty"`
 	ID       string     `json:"id"`
 	Revision uint64     `json:"revision"`
 	Origin   string     `json:"origin"`
@@ -393,6 +398,9 @@ func (d *DB) SaveSync(t *SyncTx) error {
 		if _, err := tx.Exec("INSERT INTO sync_tx VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)", t.ID, t.Revision, t.Origin, t.Node, t.Kind, t.Started, t.Ended, t.Status, t.Attempt, t.Error, string(sec), string(stg), t.Message, t.Actor); err != nil {
 			return err
 		}
+		if _, err := tx.Exec("INSERT INTO sync_policy(tx,policy_id) VALUES(?,?)", t.ID, t.PolicyID); err != nil {
+			return err
+		}
 		for i, o := range t.Ops {
 			if _, err := tx.Exec("INSERT INTO sync_op(tx,seq,section,method,path,request,status,response,us,error,at) VALUES(?,?,?,?,?,?,?,?,?,?,?)", t.ID, i+1, o.Section, o.Method, o.Path, o.Request, o.Status, o.Response, o.Micros, o.Error, o.At); err != nil {
 				return err
@@ -407,11 +415,11 @@ func (d *DB) SaveSync(t *SyncTx) error {
 	})
 }
 
-const syncCols = "id,revision,origin,node,kind,started,ended,status,attempt,error,sections,stages,message,actor"
+const syncCols = "id,revision,origin,node,kind,started,ended,status,attempt,error,sections,stages,message,actor,COALESCE((SELECT policy_id FROM sync_policy WHERE tx=sync_tx.id),'default')"
 
 func scanTx(r interface{ Scan(...any) error }) (t SyncTx, err error) {
 	var a, b string
-	err = r.Scan(&t.ID, &t.Revision, &t.Origin, &t.Node, &t.Kind, &t.Started, &t.Ended, &t.Status, &t.Attempt, &t.Error, &a, &b, &t.Message, &t.Actor)
+	err = r.Scan(&t.ID, &t.Revision, &t.Origin, &t.Node, &t.Kind, &t.Started, &t.Ended, &t.Status, &t.Attempt, &t.Error, &a, &b, &t.Message, &t.Actor, &t.PolicyID)
 	_ = json.Unmarshal([]byte(a), &t.Sections)
 	_ = json.Unmarshal([]byte(b), &t.Stages)
 	return
@@ -578,15 +586,15 @@ func (d *DB) CountQueries(ctx context.Context, from, to int64) (total, blocked i
 	return
 }
 
- // UpstreamHour summarizes actual uncached AdGuard requests, not the
- // resolver's internal recursive or forwarding timing.
+// UpstreamHour summarizes actual uncached AdGuard requests, not the
+// resolver's internal recursive or forwarding timing.
 type UpstreamHour struct {
-	TS int64 `json:"ts"`
-	Upstream string `json:"upstream"`
-	Count int64 `json:"count"`
-	Errors int64 `json:"errors"`
+	TS        int64   `json:"ts"`
+	Upstream  string  `json:"upstream"`
+	Count     int64   `json:"count"`
+	Errors    int64   `json:"errors"`
 	AverageUS float64 `json:"averageUs"`
-	MaxUS int64 `json:"maxUs"`
+	MaxUS     int64   `json:"maxUs"`
 }
 
 func (d *DB) UpstreamHours(ctx context.Context, from int64) ([]UpstreamHour, error) {

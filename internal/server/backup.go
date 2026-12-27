@@ -56,14 +56,17 @@ type BackupInfo struct {
 
 // clusterExport is the restorable part of the replicated state.
 type clusterExport struct {
-	Name      string                              `json:"name"`
-	Revision  uint64                              `json:"revision"`
-	Sections  map[string]json.RawMessage          `json:"sections"`
-	Overrides map[string]map[string]model.Section `json:"overrides"`
-	VIPs      map[string]*model.VIP               `json:"vips"`
-	Settings  model.Settings                      `json:"settings"`
-	Nodes     []map[string]string                 `json:"nodes"`
-	Secrets   *exportSecrets                      `json:"secrets,omitempty"`
+	Policies          map[string]*model.DNSPolicy         `json:"policies,omitempty"`
+	DefaultPolicyName string                              `json:"defaultPolicyName,omitempty"`
+	Networks          map[string]model.ServiceNetwork     `json:"networks,omitempty"`
+	Name              string                              `json:"name"`
+	Revision          uint64                              `json:"revision"`
+	Sections          map[string]json.RawMessage          `json:"sections"`
+	Overrides         map[string]map[string]model.Section `json:"overrides"`
+	VIPs              map[string]*model.VIP               `json:"vips"`
+	Settings          model.Settings                      `json:"settings"`
+	Nodes             []map[string]string                 `json:"nodes"`
+	Secrets           *exportSecrets                      `json:"secrets,omitempty"`
 }
 type exportSecrets struct {
 	ClusterKey []byte                 `json:"clusterKey"`
@@ -85,12 +88,12 @@ func (a *App) createBackup(ctx context.Context, kind, passphrase string, history
 	var ex clusterExport
 	a.read(func(s *model.State) {
 		m.Cluster, m.ClusterID, m.Revision = s.Cluster.Name, s.Cluster.ID, s.Revision
-		ex = clusterExport{Name: s.Cluster.Name, Revision: s.Revision, Sections: map[string]json.RawMessage{}, Overrides: s.Overrides, VIPs: s.VIPs, Settings: s.Settings}
+		ex = clusterExport{Policies: s.Policies, DefaultPolicyName: s.DefaultPolicyName, Networks: s.Networks, Name: s.Cluster.Name, Revision: s.Revision, Sections: map[string]json.RawMessage{}, Overrides: s.Overrides, VIPs: s.VIPs, Settings: s.Settings}
 		for k, v := range s.Sections {
 			ex.Sections[k] = v.Value
 		}
 		for _, n := range s.Nodes {
-			ex.Nodes = append(ex.Nodes, map[string]string{"id": n.ID, "name": n.Name, "address": n.ClusterAddr, "role": n.Role})
+			ex.Nodes = append(ex.Nodes, map[string]string{"id": n.ID, "name": n.Name, "address": n.ClusterAddr, "role": n.Role, "policyId": model.PolicyID(n.PolicyID)})
 		}
 		ch := slices.Clone(s.Settings.Channels)
 		for i := range ch {
@@ -312,6 +315,19 @@ func restorePlan(files map[string][]byte) (clusterExport, error) {
 			return ex, fmt.Errorf("%s: %w", title(k), err)
 		}
 		ex.Sections[k] = n
+	}
+	for _, p := range ex.Policies {
+		if p == nil {
+			return ex, errors.New("invalid DNS policy in backup")
+		}
+		for k, v := range p.Sections {
+			n, e := normalizeSection(k, v.Value)
+			if e != nil {
+				return ex, e
+			}
+			v.Value = n
+			p.Sections[k] = v
+		}
 	}
 	return ex, nil
 }

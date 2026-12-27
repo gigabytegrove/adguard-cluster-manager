@@ -1,11 +1,11 @@
 package server
 
 import (
- "maps"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
-"errors"
+	"maps"
 	"net"
 	"net/netip"
 	"runtime"
@@ -52,13 +52,13 @@ type ResolverLive struct {
 	Stats   resolver.Stats `json:"stats"`
 }
 type VIPLive struct {
-	Supported bool     `json:"supported"`
-	Reason    string   `json:"reason,omitempty"`
-	Running   bool     `json:"running"`
-	Error     string   `json:"error,omitempty"`
-	Owned     []string `json:"owned"`
+	Supported     bool              `json:"supported"`
+	Reason        string            `json:"reason,omitempty"`
+	Running       bool              `json:"running"`
+	Error         string            `json:"error,omitempty"`
+	Owned         []string          `json:"owned"`
 	NetworkErrors map[string]string `json:"networkErrors,omitempty"`
- Duplicate []string `json:"duplicate"` // addresses answered by unexpected hardware
+	Duplicate     []string          `json:"duplicate"` // addresses answered by unexpected hardware
 }
 
 // Live is a point-in-time report by a node about itself.
@@ -501,7 +501,9 @@ func (a *App) maintenanceLoop() {
 			a.checkFeeds(a.ctx)
 			a.selfReport(a.ctx)
 		}
-		if n%5 == 0 && !s.ManagerFollowDisabled { a.followManagerVersion(a.ctx) }
+		if n%5 == 0 && !s.ManagerFollowDisabled {
+			a.followManagerVersion(a.ctx)
+		}
 		if n%360 == 3 && s.UpdateCheck {
 			a.checkUpdates(a.ctx, true)
 		}
@@ -574,10 +576,10 @@ func (a *App) kickVIP() {
 
 var vipState struct {
 	sync.Mutex
-	err  string
-	dup  []string
-	last map[string]string
- networkErrors map[string]string
+	err           string
+	dup           []string
+	last          map[string]string
+	networkErrors map[string]string
 }
 
 func (a *App) vipLive(ctx context.Context) VIPLive {
@@ -592,18 +594,18 @@ func (a *App) vipLive(ctx context.Context) VIPLive {
 			all = append(all, *x)
 		}
 	})
-	lclInterfaces:=platform.Addresses()
- for _, x := range all {
-		if localVIPOwned(x,a.Cfg.NodeID,lclInterfaces) {
+	lclInterfaces := platform.Addresses()
+	for _, x := range all {
+		if localVIPOwned(x, a.Cfg.NodeID, lclInterfaces) {
 			v.Owned = append(v.Owned, x.ID)
 		}
 	}
-	if ok && len(all) > 0 {
+	if supported, _ := a.vip.Supported(); supported {
 		v.Running = a.vip.Status(ctx).Active
 	}
 	vipState.Lock()
 	v.Error = vipState.err
- v.NetworkErrors = maps.Clone(vipState.networkErrors)
+	v.NetworkErrors = maps.Clone(vipState.networkErrors)
 	v.Duplicate = append(v.Duplicate, vipState.dup...)
 	vipState.Unlock()
 	return v
@@ -614,10 +616,24 @@ func (a *App) vipInput() (in vip.Input, maintenance bool) {
 	var pol resolver.Policy
 	a.read(func(s *model.State) {
 		for _, v := range s.VIPs {
-			in.VIPs = append(in.VIPs, cloneVIP(*v))
+			x := cloneVIP(*v)
+			x.Members = slices.DeleteFunc(x.Members, func(m model.VIPMember) bool {
+				n := s.Nodes[m.Node]
+				if n == nil || model.PolicyID(n.PolicyID) != model.PolicyID(x.PolicyID) {
+					return true
+				}
+				if n.PolicyID == "" {
+					return false
+				}
+				ack := s.Status[n.ID]
+				return ack == nil || model.PolicyID(ack.PolicyID) != model.PolicyID(n.PolicyID) || ack.Status != "applied" || ack.Revision == 0
+			})
+			if len(x.Members) > 0 {
+				in.VIPs = append(in.VIPs, x)
+			}
 		}
-		in.Networks=snapshotNetworks(s)
- for id, n := range s.Nodes {
+		in.Networks = snapshotNetworks(s)
+		for id, n := range s.Nodes {
 			in.PeerIP[id] = hostOf(n.ClusterAddr)
 		}
 		if n := s.Nodes[a.Cfg.NodeID]; n != nil {
@@ -679,13 +695,13 @@ func (a *App) vipLoop(ctx context.Context) {
 			if !mine {
 				in.VIPs = nil
 			}
-			networkErrors,linkErr:=reconcileLinks(c,&in)
- invalidErr:=in.IsolateInvalidServiceVIPs()
- err:=errors.Join(linkErr,invalidErr,a.vip.Apply(c,in))
+			networkErrors, linkErr := reconcileLinks(c, &in)
+			invalidErr := in.IsolateInvalidServiceVIPs()
+			err := errors.Join(linkErr, invalidErr, a.vip.Apply(c, in))
 			cancel()
 			vipState.Lock()
 			vipState.err = errText(err)
- vipState.networkErrors = networkErrors
+			vipState.networkErrors = networkErrors
 			vipState.Unlock()
 			if err != nil {
 				if fails++; fails == 2 {
@@ -716,7 +732,10 @@ func (a *App) vipLoop(ctx context.Context) {
 			if !v.Enabled || !slices.ContainsFunc(v.Members, func(m model.VIPMember) bool { return m.Node == a.Cfg.NodeID }) {
 				continue
 			}
-            if v.NetworkID!="" && serviceAddressReady(in.Networks[v.NetworkID],in.Node,platform.Addresses())!=nil {delete(probe,v.ID);continue}
+			if v.NetworkID != "" && serviceAddressReady(in.Networks[v.NetworkID], in.Node, platform.Addresses()) != nil {
+				delete(probe, v.ID)
+				continue
+			}
 			t0 := time.Now()
 			ip, _ := netip.ParsePrefix(v.Address)
 			c, cancel := context.WithTimeout(ctx, 1200*time.Millisecond)
@@ -763,11 +782,11 @@ func (a *App) probeDuplicates(vs []model.VIP) {
 		if err != nil {
 			continue
 		}
-		if localVIPOwned(v,a.Cfg.NodeID,platform.Addresses()) && len(macs) > 0 || len(macs) > 1 {
+		if localVIPOwned(v, a.Cfg.NodeID, platform.Addresses()) && len(macs) > 0 || len(macs) > 1 {
 			// Look twice: an address in transit may answer from two places for a moment.
 			time.Sleep(3 * time.Second)
 			macs, _ = platform.ProbeARP(v.Members[i].Interface, p.Addr(), 600*time.Millisecond)
-			if localVIPOwned(v,a.Cfg.NodeID,platform.Addresses()) && len(macs) > 0 || len(macs) > 1 {
+			if localVIPOwned(v, a.Cfg.NodeID, platform.Addresses()) && len(macs) > 0 || len(macs) > 1 {
 				sort.Strings(macs)
 				dup = append(dup, v.ID)
 				vipState.Lock()
@@ -791,14 +810,18 @@ var splitSeen = map[string]int{} // used by the leader loop only
 func (a *App) leaderVIPCheck() {
 	own := map[string][]string{}
 	for _, id := range a.nodeIDs() {
-		if p, ok := a.peerState(id); ok && p.Live != nil && time.Since(time.UnixMilli(p.At))<staleAfter {
+		if p, ok := a.peerState(id); ok && p.Live != nil && time.Since(time.UnixMilli(p.At)) < staleAfter {
 			for _, v := range p.Live.VIP.Owned {
 				own[v] = append(own[v], a.nodeName(id))
 			}
 		}
 	}
-	for id:=range splitSeen{if len(own[id])<2{delete(splitSeen,id)}}
- for v, n := range own {
+	for id := range splitSeen {
+		if len(own[id]) < 2 {
+			delete(splitSeen, id)
+		}
+	}
+	for v, n := range own {
 		if len(n) < 2 {
 			delete(splitSeen, v)
 			continue
@@ -838,4 +861,3 @@ func (a *App) joinedWithin(id string, d time.Duration) (yes bool) {
 	})
 	return
 }
-

@@ -6,7 +6,7 @@
 
 [Service networks, VLANs, Docker installation and qualification status for 1.0.6](docs/SERVICE-NETWORKS.md)
 
-<p align="center"><strong>One DNS cluster. Shared policy. Floating addresses.</strong><br>
+<p align="center"><strong>One DNS cluster. Independent DNS policies. Floating addresses.</strong><br>
 Manage independent AdGuard Home servers as one high-availability DNS service, without a centralized runtime dependency.</p>
 
 <!-- GIGABYTE GROVE REPOSITORY BADGES START -->
@@ -91,7 +91,7 @@ Confirm each address has exactly one owner and answers DNS over UDP and TCP. Tes
 
 | Capability | Description |
 | --- | --- |
-| Shared DNS policy | Synchronizes supported filtering settings, rules, clients and DNS records across nodes, with application status and divergence review. |
+| DNS policies (1.1.0 candidate) | Independently synchronize supported filtering settings, rules, clients, DNS records and resolver settings for each group of nodes. Virtual addresses fail over only within their assigned policy. |
 | Distributed control plane | Raft voting and replicated configuration; there is no permanent primary management server. |
 | Floating DNS addresses | Linux Keepalived/VRRP exposes stable DNS service addresses that can move between healthy nodes. |
 | Independent DNS service | Each node runs AdGuard Home and can continue using its last applied configuration if the manager is unavailable. |
@@ -130,6 +130,7 @@ For manual Linux updates, use the published installer with `--no-setup` after do
 
 - [Installation](docs/INSTALL.md)
 - [Adopting an existing AdGuard Home](docs/ADOPTION.md)
+- [DNS policies and isolated failover](docs/POLICIES.md)
 - [Cluster and virtual addresses](docs/CLUSTER.md)
 - [Updating](docs/UPGRADE.md)
 - [Backups and recovery](docs/RECOVERY.md)

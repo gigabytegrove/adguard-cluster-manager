@@ -19,7 +19,7 @@ export function Security() {
       const live = (nodes.data ?? []).filter(n => n.online && n.live.resolver.managed)
       const row = (ok: boolean, yes: any, no: any) => <State t={ok ? 'ok' : 'off'}>{ok ? yes : no}</State>
       return <>
-        {!c.sections.protection?.value.enabled && <Notice t="bad" title="Protection is switched off on all nodes"><Link to="/filtering">Open filtering</Link></Notice>}
+        {!c.sections.protection?.value.enabled && <Notice t="bad" title="Protection is switched off on all nodes in this policy"><Link to="/filtering">Open filtering</Link></Notice>}
         {tab==='protection' && <Section title="Protection in use"><Facts items={[
           ['Threat lists', threat.length ? row(true, threat.join(', '), '') : <Link to="/filtering">none, choose from presets</Link>], ['Ad and tracker lists', row(has(['ads']).length > 0, has(['ads']).join(', '), 'none from the presets')], ['Device telemetry lists', row(has(['iot']).length > 0, has(['iot']).join(', '), 'none')], ['Bypass blocking list', row(has(['bypass']).length > 0, 'on', 'not used')],
           ['DNSSEC validation', row(res?.dnssec, 'on', 'off')], ['Rebinding protection', row(res?.rebindProtection, 'on', 'off')], ['Tunnel detection', row(st?.tunnelDetection, 'on', 'off')], ['Encrypted DNS lookups', row(st?.bypassDetection, 'reported', 'not reported')],

@@ -1,5 +1,5 @@
 import { useState } from 'preact/hooks'
-import { Any, api, can, ms, plural, useApi, useLocation, go, when } from '../lib'
+import { Any, api, can, policyID, ms, plural, useApi, useLocation, go, when } from '../lib'
 import { Button, Data, Dialog, Diff, Empty, Facts, Json, Link, Missing, Page, Problem, Section, State, Tabs, toast, Tone, useAction } from '../ui'
 import { syncWords } from './shared'
 
@@ -21,9 +21,9 @@ export function Sync() {
     <Problem text={act.error} />
     {tab === 'log' && <Data q={q}>{d => <><Missing items={d.missing} /><SyncTable items={d.items} names={names} /></>}</Data>}
     {tab === 'review' && <Data q={cfg}>{c => open.length ? <>{open.map(p => <Review key={p.id} p={p} title={c.titles[p.section]} node={names[p.node] ?? p.node} reload={cfg.reload} />)}</> : <div class="panel"><Empty>Nothing is waiting. When someone changes a setting directly in AdGuard Home, it appears here. The policy for this is under <Link to="/settings">Settings</Link>.</Empty></div>}</Data>}
-    {tab === 'nodes' && <Data q={nodes}>{l => <div class="panel overflow-x-auto"><table class="tbl"><thead><tr><th>Setting</th>{l.map(n => <th key={n.id}>{n.name}</th>)}</tr></thead><tbody>
+    {tab === 'nodes' && <Data q={nodes}>{all => {const l=all.filter(n=>(n.policyId||'default')===policyID());return <div class="panel overflow-x-auto"><table class="tbl"><thead><tr><th>Setting</th>{l.map(n => <th key={n.id}>{n.name}</th>)}</tr></thead><tbody>
       <tr><td class="font-semibold">Overall</td>{l.map(n => <td key={n.id}>{n.online && n.live ? <State t={syncWords[n.live.sync.status]?.[0] ?? 'off'}>{syncWords[n.live.sync.status]?.[1] ?? n.live.sync.status}<div class="hint">Revision {n.live.sync.revision} of {n.live.sync.target}</div></State> : <State t="bad">Offline. Catches up when it returns</State>}</td>)}</tr>
-      {Object.entries<string>(cfg.data?.titles ?? {}).map(([k, t]) => <tr key={k}><td>{t}</td>{l.map(n => { const s = n.online ? n.live?.sync.sections?.[k] : undefined; return <td key={n.id} class="[overflow-wrap:anywhere]">{!s ? <span class="text-dim">{n.online ? 'not used' : 'unknown'}</span> : s === 'in sync' || s === 'imported' ? <State t="ok">In sync</State> : s === 'node override' ? <State t="off">Own value</State> : s === 'managed locally' ? <State t="off">Managed locally</State> : <State t="warn">{s}</State>}</td> })}</tr>)}</tbody></table></div>}</Data>}
+      {Object.entries<string>(cfg.data?.titles ?? {}).map(([k, t]) => <tr key={k}><td>{t}</td>{l.map(n => { const s = n.online ? n.live?.sync.sections?.[k] : undefined; return <td key={n.id} class="[overflow-wrap:anywhere]">{!s ? <span class="text-dim">{n.online ? 'not used' : 'unknown'}</span> : s === 'in sync' || s === 'imported' ? <State t="ok">In sync</State> : s === 'node override' ? <State t="off">Own value</State> : s === 'managed locally' ? <State t="off">Managed locally</State> : <State t="warn">{s}</State>}</td> })}</tr>)}</tbody></table></div>}}</Data>}
     {tab === 'coverage' && <Coverage />}
   </Page>
 }
@@ -54,7 +54,7 @@ function Review({ p, title, node, reload }: { p: Any; title: string; node: strin
   const go = (action: string, m: string) => void act.run(async () => { await api('POST', '/config/pending/' + p.id, { action }); toast(m); await reload() })
   return <Section title={`${title} on ${node}`} about={<>{p.kind === 'conflict' ? 'Both the node and the cluster changed this setting. Nothing was overwritten.' : 'Changed directly in AdGuard Home.'} Noticed {when(p.detectedAt)}. Cluster value from revision {p.clusterRevision}.</>}>
     <Diff before={p.clusterValue} after={p.localValue} left="Cluster value" right={`Value on ${node}`} /><Problem text={act.error} />
-    {can('operator') && <div class="flex flex-wrap gap-2 mt-3"><Button kind="primary" busy={act.busy} onClick={() => go('accept', 'Accepted for all nodes')}>Use on all nodes</Button><Button busy={act.busy} onClick={() => go('override', 'Kept on ' + node)}>Keep on this node only</Button><Button busy={act.busy} onClick={() => go('reject', 'The cluster value is being restored')}>Restore cluster value</Button></div>}
+    {can('operator') && <div class="flex flex-wrap gap-2 mt-3"><Button kind="primary" busy={act.busy} onClick={() => go('accept', 'Accepted for all nodes in this policy')}>Use on all nodes in this policy</Button>{policyID()==='default'&&<Button busy={act.busy} onClick={() => go('override', 'Kept on ' + node)}>Keep on this node only</Button>}<Button busy={act.busy} onClick={() => go('reject', 'The cluster value is being restored')}>Restore cluster value</Button></div>}
   </Section>
 }
 

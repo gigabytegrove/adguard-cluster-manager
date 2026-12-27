@@ -1,6 +1,6 @@
 import { appendCustom, moveAddress, toggleAddresses } from './resolver-list'
 import { useEffect, useRef, useState } from 'preact/hooks'
-import { Any, api, can, ms, num, pct, span, useApi, go, useLocation } from '../lib'
+import { Any, api, can, policyID, ms, num, pct, span, useApi, go, useLocation } from '../lib'
 import { Area, Button, Check, confirmThen, Data, Empty, Icon, Input, Notice, NumberInput, Page, Problem, Section, Select, State, Tabs, useAction } from '../ui'
 import { Overridden, SaveBar, useSection } from './config'
 
@@ -144,7 +144,8 @@ function ResolverHistory({ nodes }: { nodes: Any[] }) {
 }
 
 export function Resolvers() {
-  const nodes = useApi<Any[]>('/nodes', ['status'], 15000)
+  const allNodes = useApi<Any[]>('/nodes', ['status'], 15000)
+  const nodes={...allNodes,data:allNodes.data?.filter(n=>(n.policyId||'default')===policyID())??null}
   const act = useAction()
   const tabs:[string,string][]=[['state','Overview'],['providers','DNS providers'],['recursion','Recursion & cache'],['zones','Private zones'],['upstreams','AdGuard upstreams'],['benchmark','Compare resolvers'],['history','Performance history']]
   const requested=useLocation().query.get('tab')||'state'

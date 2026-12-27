@@ -1,6 +1,6 @@
 import { render } from 'preact'
 import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks'
-import { Any, api, go, Me, setCsrf, setMe, setUnauthorized, startLive, stopLive, useApi, useLinked, useLocation } from './lib'
+import { Any, api, go, Me, setCsrf, setMe, setUnauthorized, policyID, selectPolicy, startLive, stopLive, useApi, useLinked, useLocation } from './lib'
 import { Button, Glyph, Icon, Input, Link, Notice, Overlays, State } from './ui'
 import { Setup } from './pages/setup'
 import { Overview } from './pages/overview'
@@ -19,11 +19,12 @@ import { Diagnostics } from './pages/diagnostics'
 import { History } from './pages/history'
 import { Backups } from './pages/backups'
 import { Updates } from './pages/updates'
+import { Policies } from './pages/policies'
 import { Settings } from './pages/settings'
 
 const nav: [string, [string, string][]][] = [
   ['Operate', [['/', 'Overview'], ['/cluster', 'Cluster'], ['/nodes', 'Nodes'], ['/networks', 'Networks & VLANs'], ['/queries', 'Live queries'], ['/sync', 'Synchronization']]],
-  ['DNS policy', [['/records', 'DNS records'], ['/filtering', 'Filtering'], ['/clients', 'Clients'], ['/security', 'Security'], ['/resolvers', 'Resolvers'], ['/vips', 'Virtual IPs']]],
+  ['DNS policy', [['/policies','Policies'], ['/records', 'DNS records'], ['/filtering', 'Filtering'], ['/clients', 'Clients'], ['/security', 'Security'], ['/resolvers', 'Resolvers'], ['/vips', 'Virtual IPs']]],
   ['Maintain', [['/diagnostics', 'Diagnostics'], ['/history', 'History'], ['/backups', 'Backups'], ['/updates', 'Updates'], ['/settings', 'Settings']]],
 ]
 
@@ -36,6 +37,7 @@ function route(path: string) {
     case '/networks': return <VLANsPage />
     case '/queries': return <Queries />
     case '/sync': return <Sync />
+    case '/policies': return <Policies />
     case '/records': return <Records />
     case '/filtering': return <Filtering />
     case '/clients': return <Clients />
@@ -80,6 +82,9 @@ function Shell({ me, onOut }: { me: Me; onOut: () => void }) {
   const [pal, setPal] = useState(false)
   useEffect(() => { const k = (e: KeyboardEvent) => { if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') { e.preventDefault(); setPal(v => !v) } }; addEventListener('keydown', k); return () => removeEventListener('keydown', k) }, [])
   const cfg = useApi<Any>('/config', ['config'])
+  const policies=useApi<Any>('/policies',['config','cluster'],30000)
+  const selected=policies.data?.policies.find((p:Any)=>p.id===policyID())
+  useEffect(()=>{if(policies.data&&!selected)selectPolicy('default')},[policies.data,selected])
   const pend = Object.values(cfg.data?.pending ?? {}).filter((p: Any) => p.status === 'open').length
   useEffect(() => { setOpen(false) }, [path])
   useEffect(() => { startLive(); return stopLive }, [])
@@ -103,7 +108,10 @@ function Shell({ me, onOut }: { me: Me; onOut: () => void }) {
           <Button kind="quiet" small onClick={async () => { try { await api('POST', '/auth/logout') } finally { onOut() } }}>Sign out</Button>
         </div>
       </header>
-      <main id="main" tabIndex={-1} class="flex-1 px-4 lg:px-8 py-7 max-w-[100rem] w-full mx-auto outline-none" key={path}>{route(path)}</main>
+      <main id="main" tabIndex={-1} class="flex-1 px-4 lg:px-8 py-7 max-w-[100rem] w-full mx-auto outline-none" key={path}>{['/','/records','/filtering','/clients','/security','/resolvers','/sync','/history','/backups'].includes(base)&&policies.data&&<div class="flex flex-wrap items-center gap-3 mb-5 pb-3 border-b border-line">
+        <label class="font-semibold" for="active-policy">DNS policy</label><select id="active-policy" class="input !w-auto max-w-full" value={policyID()} onChange={e=>{const id=e.currentTarget.value;if(window.confirm('Switch DNS policy? Unsaved changes on this page will be discarded.'))selectPolicy(id);else e.currentTarget.value=policyID()}}>{policies.data.policies.map((p:Any)=><option key={p.id} value={p.id}>{p.name}</option>)}</select>
+        {selected&&<span class="hint">{selected.nodes.length} nodes · revision {selected.revision}</span>}<Link to="/policies">Manage policies</Link>
+      </div>}{route(path)}</main>
       <footer class="px-4 lg:px-8 py-4 text-dim text-[.9rem]">An independent project. Not affiliated with AdGuard.</footer>
     </div>
     {pal && <Palette close={() => setPal(false)} />}

@@ -2,8 +2,8 @@ package server
 
 import (
 	"context"
+	"net"
 	"net/netip"
- "net"
 	"slices"
 	"sort"
 	"time"
@@ -33,7 +33,10 @@ func (a *App) autoVIPReady() (ready bool) {
 // A matching IP subnet is not proof of Layer 2 connectivity; the administrator
 // enables automatic membership only for a shared Layer 2 segment.
 func autoVIPInterface(v model.VIP, n model.Node, l *Live) string {
-	if !n.VIPCapable || n.Maintenance || l == nil || !l.VIP.Supported || !l.AGH.DNSOK {
+	if model.PolicyID(n.PolicyID) != model.PolicyID(v.PolicyID) || !n.VIPCapable || n.Maintenance || l == nil || !l.VIP.Supported || !l.AGH.DNSOK {
+		return ""
+	}
+	if n.PolicyID != "" && (model.PolicyID(l.Sync.PolicyID) != model.PolicyID(n.PolicyID) || l.Sync.Status != "synced" || l.Sync.Revision == 0) {
 		return ""
 	}
 	p, err := netip.ParsePrefix(v.Address)
@@ -65,8 +68,8 @@ func (a *App) includeVIPMembers(ctx context.Context) {
 	if !a.autoVIPReady() {
 		return // all replicas must understand the new replicated operation
 	}
-	networks:=a.serviceNetworks()
- var groups []model.VIP
+	networks := a.serviceNetworks()
+	var groups []model.VIP
 	var nodes []model.Node
 	a.read(func(s *model.State) {
 		for _, v := range s.VIPs {
@@ -101,7 +104,11 @@ func (a *App) includeVIPMembers(ctx context.Context) {
 				same = false
 				break
 			}
-			host:=hostOf(nodes[i].ClusterAddr);if v.NetworkID!=""{host=networks[v.NetworkID].Links[m.Node].Address};x,e:=netip.ParseAddr(host)
+			host := hostOf(nodes[i].ClusterAddr)
+			if v.NetworkID != "" {
+				host = networks[v.NetworkID].Links[m.Node].Address
+			}
+			x, e := netip.ParseAddr(host)
 			if e != nil || !p.Contains(x) || x == p.Addr() {
 				same = false
 				break
@@ -118,19 +125,31 @@ func (a *App) includeVIPMembers(ctx context.Context) {
 			if !ok {
 				continue
 			}
-			candidate:=n
- if v.NetworkID!=""{b,ok:=networks[v.NetworkID].Links[n.ID];if !ok{continue};candidate.ClusterAddr=net.JoinHostPort(b.Address,"1")}
- iface := autoVIPInterface(v, candidate, state.Live)
- if v.NetworkID!=""&&iface!=networks[v.NetworkID].Links[n.ID].Interface{continue}
+			candidate := n
+			if v.NetworkID != "" {
+				b, ok := networks[v.NetworkID].Links[n.ID]
+				if !ok {
+					continue
+				}
+				candidate.ClusterAddr = net.JoinHostPort(b.Address, "1")
+			}
+			iface := autoVIPInterface(v, candidate, state.Live)
+			if v.NetworkID != "" && iface != networks[v.NetworkID].Links[n.ID].Interface {
+				continue
+			}
 			if iface == "" {
 				continue
 			}
-            if v.NetworkID!="" {
-                var result serviceCheck
-                req:=serviceCheckRequest{ID:v.NetworkID}
-                for _,m:=range v.Members{req.Peers=append(req.Peers,m.Node)}
-                if err:=a.call(ctx,n.ID,"network.check",req,&result);err!=nil||!result.Ready{continue}
-            }
+			if v.NetworkID != "" {
+				var result serviceCheck
+				req := serviceCheckRequest{ID: v.NetworkID}
+				for _, m := range v.Members {
+					req.Peers = append(req.Peers, m.Node)
+				}
+				if err := a.call(ctx, n.ID, "network.check", req, &result); err != nil || !result.Ready {
+					continue
+				}
+			}
 			member := model.VIPMember{Node: n.ID, Interface: iface}
 			check := v
 			check.Members = append(slices.Clone(v.Members), member)
@@ -169,11 +188,15 @@ func planVIPPlacement(groups []model.VIP, ready func(model.VIP) bool) (model.VIP
 	eligible := map[string]bool{}
 	subnet := func(v model.VIP) string {
 		p, err := netip.ParsePrefix(v.Address)
-		if err != nil { return "" }
+		if err != nil {
+			return ""
+		}
 		return p.Masked().String()
 	}
 	for _, v := range groups {
-		if !v.Enabled || len(v.Members) == 0 || subnet(v) == "" { continue }
+		if !v.Enabled || len(v.Members) == 0 || subnet(v) == "" {
+			continue
+		}
 		if v.AutoMembers && !v.ManualPlacement && len(v.Members) > 1 && ready(v) {
 			eligible[v.ID] = true
 		} else {
@@ -181,11 +204,15 @@ func planVIPPlacement(groups []model.VIP, ready func(model.VIP) bool) (model.VIP
 		}
 	}
 	for _, v := range groups {
-		if !eligible[v.ID] { continue }
+		if !eligible[v.ID] {
+			continue
+		}
 		net := subnet(v)
 		best := v.Members[0].Node
 		for _, m := range v.Members[1:] {
-			if counts[key{net, m.Node}] < counts[key{net, best}] { best = m.Node }
+			if counts[key{net, m.Node}] < counts[key{net, best}] {
+				best = m.Node
+			}
 		}
 		counts[key{net, best}]++
 		if best != v.Members[0].Node || !v.Preempt || v.PreemptDelay < 30 {
@@ -202,10 +229,14 @@ func (a *App) balanceVIPPlacement(ctx context.Context) {
 	var groups []model.VIP
 	allUpdated := true
 	maintenance := map[string]bool{}
+	policies := map[string]string{}
 	a.read(func(s *model.State) {
 		for _, n := range s.Nodes {
-			if !agh.AtLeast(n.Version, "1.0.1") { allUpdated = false }
+			if !agh.AtLeast(n.Version, "1.0.1") {
+				allUpdated = false
+			}
 			maintenance[n.ID] = n.Maintenance
+			policies[n.ID] = n.PolicyID
 		}
 		for _, v := range s.VIPs {
 			x := *v
@@ -213,24 +244,36 @@ func (a *App) balanceVIPPlacement(ctx context.Context) {
 			groups = append(groups, x)
 		}
 	})
-	if !allUpdated { return }
+	if !allUpdated {
+		return
+	}
 	now := time.Now().UnixMilli()
 	v, preferred := planVIPPlacement(groups, func(v model.VIP) bool {
 		owners := 0
 		for _, m := range v.Members {
-			if maintenance[m.Node] || m.ActivateAfter > now { return false }
+			if maintenance[m.Node] || m.ActivateAfter > now {
+				return false
+			}
 			p, ok := a.peerState(m.Node)
 			if !ok || p.Live == nil || !p.Live.AGH.DNSOK || !p.Live.VIP.Supported || !p.Live.VIP.Running || slices.Contains(p.Live.VIP.Duplicate, v.ID) {
 				return false
 			}
-			if p.Live.VIP.NetworkErrors[v.NetworkID]!=""||(p.Live.VIP.Error!=""&&len(p.Live.VIP.NetworkErrors)==0){return false}
-   if slices.Contains(p.Live.VIP.Owned, v.ID) { owners++ }
+			if model.PolicyID(policies[m.Node]) != model.PolicyID(v.PolicyID) || (policies[m.Node] != "" && (model.PolicyID(p.Live.Sync.PolicyID) != model.PolicyID(v.PolicyID) || p.Live.Sync.Status != "synced" || p.Live.Sync.Revision == 0)) {
+				return false
+			}
+			if p.Live.VIP.NetworkErrors[v.NetworkID] != "" || (p.Live.VIP.Error != "" && len(p.Live.VIP.NetworkErrors) == 0) {
+				return false
+			}
+			if slices.Contains(p.Live.VIP.Owned, v.ID) {
+				owners++
+			}
 		}
 		return owners == 1
 	})
-	if preferred == "" { return }
+	if preferred == "" {
+		return
+	}
 	if _, err := a.propose(ctx, "vip.balance", system, consensus.AutoVIPBalance{Expected: v, Preferred: preferred}); err != nil {
 		a.Log.Warn("automatic virtual address placement will be retried", "vip", v.ID, "error", err)
 	}
 }
-

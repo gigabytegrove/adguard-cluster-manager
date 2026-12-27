@@ -42,7 +42,7 @@ type Backend interface {
 }
 
 type Input struct {
- Networks map[string]model.ServiceNetwork
+	Networks  map[string]model.ServiceNetwork
 	Node      string
 	VIPs      []model.VIP
 	PeerIP    map[string]string // node → address on the VRRP segment
@@ -89,6 +89,9 @@ func Validate(v *model.VIP, nodes map[string]*model.Node) error {
 		n := nodes[m.Node]
 		if n == nil || seen[m.Node] {
 			return errors.New("a member node is unknown or listed twice")
+		}
+		if model.PolicyID(n.PolicyID) != model.PolicyID(v.PolicyID) {
+			return fmt.Errorf("%s uses a different DNS policy", n.Name)
 		}
 		if !n.VIPCapable {
 			return fmt.Errorf("%s cannot hold virtual addresses: %s", n.Name, n.VIPReason)
@@ -164,7 +167,7 @@ func (k *Keepalived) Render(in Input) string {
 	check, rise, fall := 60, 1, 1
 	slices.SortFunc(in.VIPs, func(a, b model.VIP) int { return strings.Compare(a.ID, b.ID) })
 	for _, v := range in.VIPs {
-		if v.Enabled && !(v.NetworkID!=""&&v.Unicast&&len(v.Members)<2) && slices.ContainsFunc(v.Members, func(m model.VIPMember) bool { return m.Node == in.Node && m.ActivateAfter <= now }) {
+		if v.Enabled && !(v.NetworkID != "" && v.Unicast && len(v.Members) < 2) && slices.ContainsFunc(v.Members, func(m model.VIPMember) bool { return m.Node == in.Node && m.ActivateAfter <= now }) {
 			mine++
 			check = min(check, v.CheckSeconds)
 			rise, fall = max(rise, v.Rise), max(fall, v.Fall)
@@ -188,8 +191,10 @@ func (k *Keepalived) Render(in Input) string {
 	w("track_file maintenance {\n  file \"%s\"\n  weight -254\n  init_file 0\n}", k.file("maintenance"))
 	for _, v := range in.VIPs {
 		i := slices.IndexFunc(v.Members, func(m model.VIPMember) bool { return m.Node == in.Node })
-		if v.NetworkID!=""&&v.Unicast&&len(v.Members)<2{continue}
- if !v.Enabled || i < 0 || v.Members[i].ActivateAfter > now {
+		if v.NetworkID != "" && v.Unicast && len(v.Members) < 2 {
+			continue
+		}
+		if !v.Enabled || i < 0 || v.Members[i].ActivateAfter > now {
 			continue
 		}
 		m := v.Members[i]
@@ -198,19 +203,19 @@ func (k *Keepalived) Render(in Input) string {
 		if err != nil {
 			continue
 		}
-		if v.NetworkID!=""{
- port:="53"
- w("vrrp_script dns_%s {\n  script \"%s check --both --addr %s%s\"\n  interval %d\n  timeout 3\n  rise %d\n  fall %d\n  init_fail\n}",n,k.Helper,net.JoinHostPort(in.addresses(v)[in.Node],port),fb,v.CheckSeconds,v.Rise,v.Fall)
- }
- w("track_file yield_%s {\n  file \"%s\"\n  weight -254\n  init_file 0\n}", n, k.file("yield_"+n))
+		if v.NetworkID != "" {
+			port := "53"
+			w("vrrp_script dns_%s {\n  script \"%s check --both --addr %s%s\"\n  interval %d\n  timeout 3\n  rise %d\n  fall %d\n  init_fail\n}", n, k.Helper, net.JoinHostPort(in.addresses(v)[in.Node], port), fb, v.CheckSeconds, v.Rise, v.Fall)
+		}
+		w("track_file yield_%s {\n  file \"%s\"\n  weight -254\n  init_file 0\n}", n, k.file("yield_"+n))
 		w("vrrp_instance %s {\n  state BACKUP\n  interface %s\n  virtual_router_id %d\n  priority %d\n  advert_int %g", n, m.Interface, v.VRID, m.Priority, float64(v.AdvertMs)/1000)
 		if !v.Preempt {
 			w("  nopreempt")
 		} else if v.PreemptDelay > 0 {
 			w("  preempt_delay %d", v.PreemptDelay)
 		}
-		addresses:=in.addresses(v)
- src:=addresses[in.Node]
+		addresses := in.addresses(v)
+		src := addresses[in.Node]
 		var peers []string
 		same := true
 		for _, x := range v.Members {
@@ -232,7 +237,11 @@ func (k *Keepalived) Render(in Input) string {
 			w("  unicast_src_ip %s\n  unicast_peer {\n    %s\n  }", src, strings.Join(peers, "\n    "))
 		}
 		w("  virtual_ipaddress {\n    %s dev %s\n  }", v.Address, m.Interface)
-		if v.NetworkID!=""{w("  track_script {\n    dns_%s",n)}else{w("  track_script {\n    dns")}
+		if v.NetworkID != "" {
+			w("  track_script {\n    dns_%s", n)
+		} else {
+			w("  track_script {\n    dns")
+		}
 		if len(in.Reach) > 0 {
 			w("    reach")
 		}
@@ -273,8 +282,10 @@ func (k *Keepalived) Apply(ctx context.Context, in Input) error {
 	if err := os.MkdirAll(k.Paths.VIP(), 0o755); err != nil {
 		return err
 	}
-	if err:=in.validateService();err!=nil{return err}
- body := k.Render(in)
+	if err := in.validateService(); err != nil {
+		return err
+	}
+	body := k.Render(in)
 	old, _ := os.ReadFile(k.conf())
 	if body == "" {
 		if len(old) > 0 {
@@ -312,15 +323,27 @@ func (k *Keepalived) Apply(ctx context.Context, in Input) error {
 	if err := secret.WriteFile(k.conf(), []byte(body), 0o644); err != nil {
 		return err
 	}
-	action:="start"
- if active{action="reload"}
- err:=platform.InstallUnit(ctx,Unit,k.unit())
- if err==nil{err=platform.Control(ctx,Unit,action)}
- if err==nil{return nil}
- if len(old)==0{return errors.Join(err,os.Remove(k.conf()))}
- if restore:=secret.WriteFile(k.conf(),old,0o644);restore!=nil{return errors.Join(err,restore)}
- if active{return errors.Join(err,platform.Control(ctx,Unit,"reload"))}
- return err
+	action := "start"
+	if active {
+		action = "reload"
+	}
+	err := platform.InstallUnit(ctx, Unit, k.unit())
+	if err == nil {
+		err = platform.Control(ctx, Unit, action)
+	}
+	if err == nil {
+		return nil
+	}
+	if len(old) == 0 {
+		return errors.Join(err, os.Remove(k.conf()))
+	}
+	if restore := secret.WriteFile(k.conf(), old, 0o644); restore != nil {
+		return errors.Join(err, restore)
+	}
+	if active {
+		return errors.Join(err, platform.Control(ctx, Unit, "reload"))
+	}
+	return err
 }
 
 func flag(p string, on bool) error {
@@ -420,35 +443,60 @@ func New(p platform.Paths) Backend {
 // IsolateInvalidServiceVIPs prevents a malformed service group from preventing
 // reconciliation of valid management and other service groups.
 func (in *Input) IsolateInvalidServiceVIPs() error {
- var errs []error
- for i,v:=range in.VIPs{
-  if v.NetworkID==""||!v.Enabled{continue}
-  only:=*in;only.VIPs=[]model.VIP{v}
-  if err:=only.validateService();err!=nil{in.VIPs[i].Enabled=false;errs=append(errs,err)}
- }
- return errors.Join(errs...)
+	var errs []error
+	for i, v := range in.VIPs {
+		if v.NetworkID == "" || !v.Enabled {
+			continue
+		}
+		only := *in
+		only.VIPs = []model.VIP{v}
+		if err := only.validateService(); err != nil {
+			in.VIPs[i].Enabled = false
+			errs = append(errs, err)
+		}
+	}
+	return errors.Join(errs...)
 }
 
-func(in Input)addresses(v model.VIP)map[string]string{
- if v.NetworkID==""{return in.PeerIP}
- out:=map[string]string{}
- for id,b:=range in.Networks[v.NetworkID].Links{out[id]=b.Address}
- return out
+func (in Input) addresses(v model.VIP) map[string]string {
+	if v.NetworkID == "" {
+		return in.PeerIP
+	}
+	out := map[string]string{}
+	for id, b := range in.Networks[v.NetworkID].Links {
+		out[id] = b.Address
+	}
+	return out
 }
-func(in Input)validateService()error{
- for _,v:=range in.VIPs{
- if !v.Enabled||!slices.ContainsFunc(v.Members,func(m model.VIPMember)bool{return m.Node==in.Node}){continue}
- if v.NetworkID!=""{if v.Unicast&&len(v.Members)<2{continue};if err:=in.Networks[v.NetworkID].CheckVIP(v);err!=nil{return err}}
- if !v.Unicast||len(v.Members)<2{continue}
- p,err:=netip.ParsePrefix(v.Address);if err!=nil{return err}
- ips:=in.addresses(v)
- seen:=map[netip.Addr]bool{}
- for _,m:=range v.Members{
- a,err:=netip.ParseAddr(ips[m.Node])
- if err!=nil||!p.Contains(a)||a==p.Addr()||seen[a]{return fmt.Errorf("%s: missing, duplicate or off-network unicast address for %s",v.Name,m.Node)}
- seen[a]=true
- }
- }
- return nil
+func (in Input) validateService() error {
+	for _, v := range in.VIPs {
+		if !v.Enabled || !slices.ContainsFunc(v.Members, func(m model.VIPMember) bool { return m.Node == in.Node }) {
+			continue
+		}
+		if v.NetworkID != "" {
+			if v.Unicast && len(v.Members) < 2 {
+				continue
+			}
+			if err := in.Networks[v.NetworkID].CheckVIP(v); err != nil {
+				return err
+			}
+		}
+		if !v.Unicast || len(v.Members) < 2 {
+			continue
+		}
+		p, err := netip.ParsePrefix(v.Address)
+		if err != nil {
+			return err
+		}
+		ips := in.addresses(v)
+		seen := map[netip.Addr]bool{}
+		for _, m := range v.Members {
+			a, err := netip.ParseAddr(ips[m.Node])
+			if err != nil || !p.Contains(a) || a == p.Addr() || seen[a] {
+				return fmt.Errorf("%s: missing, duplicate or off-network unicast address for %s", v.Name, m.Node)
+			}
+			seen[a] = true
+		}
+	}
+	return nil
 }
-
