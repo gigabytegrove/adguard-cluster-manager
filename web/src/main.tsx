@@ -23,8 +23,8 @@ import { Policies } from './pages/policies'
 import { Settings } from './pages/settings'
 
 const nav: [string, [string, string][]][] = [
-  ['Operate', [['/', 'Overview'], ['/cluster', 'Cluster'], ['/nodes', 'Nodes'], ['/networks', 'Networks & VLANs'], ['/queries', 'Live queries'], ['/sync', 'Synchronization']]],
-  ['DNS policy', [['/policies','Policies'], ['/records', 'DNS records'], ['/filtering', 'Filtering'], ['/clients', 'Clients'], ['/security', 'Security'], ['/resolvers', 'Resolvers'], ['/vips', 'Virtual IPs']]],
+  ['Operate', [['/', 'Overview'], ['/cluster', 'Cluster'], ['/policies', 'DNS Policies'], ['/nodes', 'Nodes'], ['/networks', 'Networks & VLANs'], ['/queries', 'Live queries'], ['/sync', 'Synchronization']]],
+  ['DNS configuration', [['/records', 'DNS records'], ['/filtering', 'Filtering'], ['/clients', 'Clients'], ['/security', 'Security'], ['/resolvers', 'Resolvers'], ['/vips', 'Virtual IPs']]],
   ['Maintain', [['/diagnostics', 'Diagnostics'], ['/history', 'History'], ['/backups', 'Backups'], ['/updates', 'Updates'], ['/settings', 'Settings']]],
 ]
 
@@ -110,7 +110,7 @@ function Shell({ me, onOut }: { me: Me; onOut: () => void }) {
       </header>
       <main id="main" tabIndex={-1} class="flex-1 px-4 lg:px-8 py-7 max-w-[100rem] w-full mx-auto outline-none" key={path}>{['/','/records','/filtering','/clients','/security','/resolvers','/sync','/history','/backups'].includes(base)&&policies.data&&<div class="flex flex-wrap items-center gap-3 mb-5 pb-3 border-b border-line">
         <label class="font-semibold" for="active-policy">DNS policy</label><select id="active-policy" class="input !w-auto max-w-full" value={policyID()} onChange={e=>{const id=e.currentTarget.value;if(window.confirm('Switch DNS policy? Unsaved changes on this page will be discarded.'))selectPolicy(id);else e.currentTarget.value=policyID()}}>{policies.data.policies.map((p:Any)=><option key={p.id} value={p.id}>{p.name}</option>)}</select>
-        {selected&&<span class="hint">{selected.nodes.length} nodes · revision {selected.revision}</span>}<Link to="/policies">Manage policies</Link>
+        {selected&&<span class="hint">{selected.nodes.length} nodes · revision {selected.revision}</span>}<Link to="/policies">Manage DNS policies</Link>
       </div>}{route(path)}</main>
       <footer class="px-4 lg:px-8 py-4 text-dim text-[.9rem]">An independent project. Not affiliated with AdGuard.</footer>
     </div>

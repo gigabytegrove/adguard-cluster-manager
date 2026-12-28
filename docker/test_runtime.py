@@ -1,6 +1,9 @@
 import json, subprocess, os, sys, tempfile, pathlib, importlib.util
 from unittest.mock import patch
 from pathlib import Path
+
+# Keep release-source worktrees clean when loading local Python modules.
+sys.dont_write_bytecode = True
 for p in ['docker/supervisor.py','docker/lease.py','internal/server/service_network.py']:
  compile(Path(p).read_text(),p,'exec')
 def load(path):

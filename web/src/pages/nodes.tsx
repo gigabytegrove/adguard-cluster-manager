@@ -9,7 +9,7 @@ export function Nodes() {
   const q = useApi<Any[]>('/nodes', ['cluster', 'status', 'sync', 'vip'], 15000)
   const [add, setAdd] = useState(false)
   const policies=useApi<Any>('/policies',['config','cluster'])
-  return <Page title="Nodes" about="Each node runs its own AdGuard Home and resolver." actions={can('admin') && <Button kind="primary" onClick={() => setAdd(true)}>Add node</Button>}>
+  return <Page title="Nodes" about="Each node runs its own AdGuard Home and resolver." actions={<><Link to="/policies" class="btn">DNS Policies</Link>{can('admin') && <Button kind="primary" onClick={() => setAdd(true)}>Add node</Button>}</>}>
     <Data q={q}>{d => <div class="panel overflow-x-auto"><table class="tbl"><thead><tr><th>Node</th><th>State</th><th>Role</th><th>Configuration</th><th class="num">DNS check</th><th class="num">Requests</th><th class="num">CPU</th><th class="num">Memory</th><th>Version</th></tr></thead><tbody>
       {d.map(n => { const l = n.live, [t, w] = nodeHealth(n), s = l && syncWords[l.sync.status]; return <tr key={n.id} data-link onClick={() => go('/nodes/' + n.id)}>
         <td><Link to={'/nodes/' + n.id} class="font-semibold">{n.name}</Link><div class="hint mono">{n.clusterAddr.replace(/:\d+$/, '')}</div><div class="hint">{policies.data?.policies.find((p:Any)=>p.id===(n.policyId||'default'))?.name||'Default'}</div></td>
@@ -22,13 +22,24 @@ export function Nodes() {
   </Page>
 }
 
-export function AddNode({ onClose }: { onClose: () => void }) {
-  const [f, set] = useState({ minutes: '60', role: '', policyId:policyID(),newPolicyName:'' })
+export function AddNode({ onClose, initialPolicy = policyID() }: { onClose: () => void; initialPolicy?: string }) {
+  const [f, set] = useState({ minutes: '60', role: '', policyId:initialPolicy,newPolicyName:'' })
   const policies=useApi<Any>('/policies',['config','cluster'])
   const [tok, setTok] = useState<Any>(null)
   const act = useAction()
   const list = useApi<Any[]>('/enroll-tokens', ['settings', 'cluster'])
   const used = tok && list.data?.find(t => t.id === tok.id)?.usedBy
+  const available = policies.data?.policies ?? []
+  const selected = available.some((p: Any) => p.id === f.policyId)
+  const validPolicy = !!policies.data && !policies.error &&
+    (policies.data.ready
+      ? selected || (f.policyId === 'new' && !!f.newPolicyName.trim())
+      : f.policyId === 'default')
+  useEffect(() => {
+    if (policies.data && !policies.data.ready && f.policyId !== 'default') {
+      set(old => ({ ...old, policyId: 'default', newPolicyName: '' }))
+    }
+  }, [policies.data, f.policyId])
   return <Dialog title="Add a node" wide onClose={onClose} footer={<Button onClick={onClose}>Close</Button>}>
     {used && <Notice t="ok" title={used + ' has joined the cluster'} />}
     {!tok ? <>
@@ -36,8 +47,11 @@ export function AddNode({ onClose }: { onClose: () => void }) {
       <div class="grid sm:grid-cols-2 gap-4"><Select label="Token stays valid for" value={f.minutes} onChange={minutes => set({ ...f, minutes })} options={[['15', '15 minutes'], ['60', '1 hour'], ['1440', '1 day'], ['10080', '7 days']]} />
         <Select label="Role" value={f.role} onChange={role => set({ ...f, role })} options={[['', 'Automatic (recommended)'], ['voter', 'Always a voter'], ['nonvoter', 'Always a replica without a vote']]} /></div>
       {policies.data?.ready&&<><Select label="DNS policy" value={f.policyId} onChange={policyId=>set({...f,policyId})} options={[...policies.data.policies.map((p:Any)=>[p.id,p.name]),['new','Adopt as a new policy']]}/>{f.policyId==='new'&&<Input label="New policy name" value={f.newPolicyName} onChange={newPolicyName=>set({...f,newPolicyName})} hint="The joining server's existing DNS configuration becomes the new policy."/>}</>}
+      {policies.loading && <p role="status">Checking available DNS policies…</p>}
+      {policies.error && <Problem text={policies.error}/>}
+      {policies.data && !policies.data.ready && <Notice t="warn" title="Additional policies are not available yet">This node will join the default policy. Update every existing cluster member to a policy-capable version first.</Notice>}
       <Problem text={act.error} />
-      <div><Button kind="primary" disabled={f.policyId==='new'&&!f.newPolicyName.trim()} busy={act.busy} onClick={() => void act.run(async () => setTok(await api('POST', '/enroll-tokens', { minutes: Number(f.minutes), role: f.role,policyId:f.policyId==='new'?'default':f.policyId,newPolicyName:f.policyId==='new'?f.newPolicyName:'' })))}>Create token</Button></div>
+      <div><Button kind="primary" disabled={!validPolicy} busy={act.busy} onClick={() => void act.run(async () => setTok(await api('POST', '/enroll-tokens', { minutes: Number(f.minutes), role: f.role,policyId:f.policyId==='new'?'default':f.policyId,newPolicyName:f.policyId==='new'?f.newPolicyName:'' })))}>Create token</Button></div>
     </> : <>
       <p>This token works once and expires {when(tok.expiresAt)}. It is shown only now. Anyone who has it can join the cluster, so treat it like a password.</p>
       <pre class="code select-all" tabIndex={0}>{tok.token}</pre><div><Copy text={tok.token} /></div>
@@ -146,7 +160,7 @@ function LocalSettings({ n, reload }: { n: Any; reload: () => Promise<void> }) {
         <Input label="Node name" value={name} onChange={setName} disabled={!a} /><div><Button disabled={!a || name === n.name} busy={act.busy} onClick={() => void patch({ name }, 'Name saved')}>Save name</Button></div>
         <Select label="Voting role" disabled={!a} value={n.rolePinned ? n.role : ''} hint={n.rolePinned ? 'Set by hand. Automatic balancing leaves this node alone.' : `Automatic. Currently ${n.role === 'voter' ? 'a voter' : 'a replica without a vote'}.`} options={[['', 'Automatic'], ['voter', 'Always a voter'], ['nonvoter', 'Always a replica without a vote']]} onChange={v => void patch(v ? { role: v, rolePinned: true } : { rolePinned: false }, 'Role saved')} />
       </div></Section>
-      <Section title="DNS policy" about="A node must use exactly one policy. Move it into maintenance and remove it from its existing VIPs before changing policy."><div class="grid sm:grid-cols-2 gap-4 items-end"><Select label="Assigned policy" value={next} disabled={!a||!policies.data?.ready} options={(policies.data?.policies??[]).map((p:Any)=>[p.id,p.name])} onChange={setNext}/><Button disabled={!a||!n.maintenance||next===(n.policyId||'default')} busy={act.busy} onClick={()=>confirmThen({title:'Change this node’s DNS policy?',body:'The chosen policy will replace this node’s DNS settings and clear local overrides. Clients using its fixed address will also receive the new policy. Keep it in maintenance until synchronization finishes.',action:'Change policy',danger:true,run:async()=>{await api('POST','/nodes/'+n.id+'/policy',{policyId:next,confirm:true});await reload();await cfg.reload()}})}>Assign policy</Button></div></Section>
+      <Section title="DNS policy" about="A node must use exactly one policy. Move it into maintenance and remove it from its existing VIPs before changing policy." actions={<Link to="/policies">Manage DNS policies</Link>}><div class="grid sm:grid-cols-2 gap-4 items-end"><Select label="Assigned policy" value={next} disabled={!a||!policies.data?.ready} options={(policies.data?.policies??[]).map((p:Any)=>[p.id,p.name])} onChange={setNext}/><Button disabled={!a||!n.maintenance||next===(n.policyId||'default')} busy={act.busy} onClick={()=>confirmThen({title:'Change this node’s DNS policy?',body:'The chosen policy will replace this node’s DNS settings and clear local overrides. Clients using its fixed address will also receive the new policy. Keep it in maintenance until synchronization finishes.',action:'Change policy',danger:true,run:async()=>{await api('POST','/nodes/'+n.id+'/policy',{policyId:next,confirm:true});await reload();await cfg.reload()}})}>Assign policy</Button></div></Section>
       {(n.policyId||'default')==='default'&&<><Section title="Settings this node keeps to itself" about="The cluster neither changes nor reviews a setting selected here. Edit it in this node's AdGuard Home."><div class="grid sm:grid-cols-2 lg:grid-cols-3 gap-2.5">
         {sectionOptions(c.titles).map(([k, l]) => <Check key={k} label={l} disabled={!a || act.busy} checked={(n.localSections??[]).includes(k)} onChange={v => void patch({ localSections: v ? [...(n.localSections??[]), k] : (n.localSections??[]).filter((x: string) => x !== k) }, 'Saved')} />)}</div></Section>
       <Section title="Overrides" about="The cluster still manages these settings, with a different value for this node." flush>{Object.keys(over).length ? <table class="tbl"><tbody>{Object.entries<Any>(over).map(([k, v]) => <tr key={k}><td><b class="font-semibold">{c.titles[k]}</b><div class="hint">By {v.by}, {when(v.updatedAt)}</div><details class="mt-1"><summary>Show value</summary><pre class="code mt-1 max-h-72">{JSON.stringify(v.value, null, 2)}</pre></details></td><td class="num">{can('operator') && <Button small onClick={() => confirmThen({ title: `Use the cluster value for ${c.titles[k]}?`, body: 'The override is deleted and the cluster value is applied to this node.', action: 'Remove override', run: async () => { await api('DELETE', `/config/overrides/${n.id}/${k}?policy=default`); await cfg.reload() } })}>Remove</Button>}</td></tr>)}</tbody></table> : <Empty>None. An override is created when you review a direct change and choose “Keep on this node only”.</Empty>}</Section></>}

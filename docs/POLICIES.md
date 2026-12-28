@@ -1,6 +1,32 @@
-# DNS policies (1.1.0)
+# DNS policies
 
 One AGCM cluster can manage multiple independent DNS configurations. Each node runs one AdGuard Home instance and one DNS policy. Each virtual address belongs to one policy; only nodes assigned to that policy can be its members. All policies share the same replicated control plane, administration accounts and quorum. They are not a security boundary for mutually untrusted administrators.
+
+## Manage policies from the dashboard
+
+Open **DNS Policies** in the main navigation.
+
+1. Select **Create policy**, give it a name, and choose an existing
+   policy to copy. An exported AGCM policy can also be imported.
+2. Configure Filtering, DNS records, Clients, Security and Resolvers
+   through the shortcuts on the policy.
+3. Select **Add new node** to generate an enrollment token with the
+   destination policy preselected, or **Assign existing node** to
+   move an enrolled DNS server into this policy.
+4. For existing nodes, complete the maintenance and virtual-address
+   requirements and acknowledge replacement of managed DNS settings.
+5. Wait for synchronization, verify DNS responses, and return the node
+   to service when appropriate.
+6. Select **Manage virtual IPs** to open service-address configuration
+   with that policy selected.
+
+An existing node has exactly one assigned DNS policy. Assigning another
+policy is an intentional configuration replacement, not an additional
+layer of filtering. AGCM does not automatically remove existing VIP
+memberships or place production nodes into maintenance from this dialog.
+
+Policy creation and assignment remain visible but unavailable when the
+cluster cannot safely accept those operations.
 
 ## Example: household and child-friendly DNS
 

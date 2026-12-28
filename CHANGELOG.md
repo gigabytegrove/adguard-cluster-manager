@@ -1,5 +1,16 @@
 # Changelog
 
+## 1.1.3
+
+- Promote DNS Policies to primary navigation.
+- Centralize DNS configuration, policy membership and service-address management.
+- Add direct policy-specific node enrollment and existing-node assignment.
+- Present assignment prerequisites and replacement confirmation before applying changes.
+- Display policy synchronization, DNS health and virtual-address status.
+- Keep policy management discoverable during mixed-version upgrades.
+- Extend browser workflow regression coverage.
+- Preserve existing cluster consensus, VLAN isolation and DNS failover safeguards.
+
 ## 1.1.2
 
 - Block known competing AdGuard synchronization deployments during native installation and adoption.

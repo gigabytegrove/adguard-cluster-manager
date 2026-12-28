@@ -51,7 +51,7 @@ docker run --rm \
     [[ "$(cat VERSION)" == "$VERSION" ]]
     go version; node --version; npm --version; nfpm --version; makensis -VERSION
     bash release.sh
-    node --test web/test/*.test.mjs
+    bash web/test/run.sh
     python3 docker/test_runtime.py
     AGCM_VLAN_LAB_OUTPUT=/output/fixtures go test ./internal/vip -run "^TestRenderVLANLab$" -count=1 -v
     cp -a "release/$VERSION/." /output/native/
