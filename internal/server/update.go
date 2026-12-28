@@ -440,7 +440,7 @@ func (a *App) planUpdates(ctx context.Context, by string, keys []string, allowMa
 		}
 	}
 	p := &model.UpdatePlan{ID: secret.ID("plan"), CreatedAt: time.Now().UTC(), CreatedBy: by, Status: "running", Steps: []model.UpdateStep{}}
-	rs := fan[[]Component](a, ctx, nil, "updates", map[string]bool{"refresh": true})
+	rs := a.clusterUpdateInventory(ctx, true)
 	leader := ""
 	if c := a.C(); c != nil {
 		leader = c.Leader()

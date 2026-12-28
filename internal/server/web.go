@@ -1373,7 +1373,7 @@ func (a *App) apiRoutes(public func(string, handler), need func(string, string, 
 	need(V, "GET /updates", func(_ http.ResponseWriter, r *http.Request) (any, error) {
 		ctx, cancel := context.WithTimeout(r.Context(), 100*time.Second)
 		defer cancel()
-		return M{"nodes": fan[[]Component](a, ctx, nil, "updates", M{"refresh": r.URL.Query().Get("refresh") == "1"}), "plan": a.currentPlan()}, nil
+		return M{"nodes": a.clusterUpdateInventory(ctx, r.URL.Query().Get("refresh") == "1"), "plan": a.currentPlan()}, nil
 	})
 	need(A, "POST /updates/plan", func(_ http.ResponseWriter, r *http.Request) (any, error) {
 		q, err := body[struct {
