@@ -188,3 +188,29 @@ func TestVoterBalance(t *testing.T) {
 		t.Error("two remaining voters should become one", id, r)
 	}
 }
+
+func TestReviewedEnrollmentRejectsChangedIdentityAndRevision(t *testing.T) {
+	r := newRig(t, "")
+	r.ok("enrolltoken.put", model.EnrollToken{ID: "k", Hash: "h", ExpiresAt: time.Unix(2000, 0)})
+	p := Enroll{TokenID: "k", Hash: "h", Node: model.Node{ID: "b", CertFP: "fb", ClusterAddr: "2:1"}, ExpectedClusterID: "c", ExpectedPolicyID: model.DefaultPolicyID, ExpectedPolicyName: "Default", PreviewRevision: 1}
+	wrong := p
+	wrong.ExpectedClusterID = "other"
+	r.fails("reviewed enrollment destination changed", "node.enroll", wrong)
+	wrong = p
+	wrong.ExpectedPolicyID = "kidsafe"
+	r.fails("reviewed enrollment destination changed", "node.enroll", wrong)
+	wrong = p
+	wrong.ExpectedPolicyName = "Other"
+	r.fails("reviewed enrollment destination changed", "node.enroll", wrong)
+	r.ok("config.propose", Propose{Base: map[string]uint64{"rules": 1}, Changes: map[string]json.RawMessage{"rules": json.RawMessage(`["y"]`)}})
+	if err := r.do("node.enroll", p); err == nil {
+		t.Fatal("stale review accepted in legacy default policy")
+	}
+	p.PreviewRevision = 2
+	r.ok("node.enroll", p)
+	r.f.Read(func(s *model.State) {
+		if pol := s.NodePolicy("b"); pol == nil || pol.ID != model.DefaultPolicyID {
+			t.Fatal("wrong policy assignment")
+		}
+	})
+}

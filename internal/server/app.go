@@ -68,6 +68,8 @@ type App struct {
 	updates        updateInfo
 	releaseTargets releaseTargetCache
 	planBusy       atomic.Bool
+	retiring       atomic.Bool
+	migrationMu    sync.RWMutex
 	bak            sync.Mutex
 	joining        sync.Mutex
 }
@@ -336,6 +338,11 @@ func (a *App) authorizePeer(id, fp string) error {
 var errNoCluster = errors.New("this node has not been set up yet")
 
 func (a *App) propose(ctx context.Context, op string, w who, data any) (json.RawMessage, error) {
+	a.migrationMu.RLock()
+	defer a.migrationMu.RUnlock()
+	if a.retiring.Load() {
+		return nil, errors.New("cluster retirement is in progress")
+	}
 	c := a.C()
 	if c == nil {
 		return nil, errNoCluster

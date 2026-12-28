@@ -32,7 +32,7 @@ Manage independent AdGuard Home servers as one high-availability DNS service, wi
 
 ## Current release
 
-Install the [latest published stable release](https://github.com/gigabytegrove/adguard-cluster-manager/releases/latest) from GitHub. Releases include prebuilt Linux packages, Windows installers, checksums and release notes. The development branch can contain features not yet published in a stable release.
+The v1.1.8 release includes explicit cluster and policy enrollment, interrupted-enrollment recovery and staged migration. Install the [latest published stable release](https://github.com/gigabytegrove/adguard-cluster-manager/releases/latest) from GitHub. Releases include prebuilt Linux packages, Windows installers, checksums and release notes. The development branch can contain features not yet published in a stable release.
 
 **You do not need Docker, Git, a compiler, a separate database server or a cloud account to install or run this software.** The native installer downloads the appropriate prebuilt package, verifies its SHA-256 checksum, and starts setup. Setup downloads AdGuard Home and installs supported operating-system services as needed.
 
@@ -80,7 +80,7 @@ Use a supported Linux machine with systemd, a fixed address or DHCP reservation,
 
 If the installer leaves the service waiting for setup, run `sudo agcm setup`. Alternatively, open `https://<node-address>:8443` on a trusted network. Obtain the local setup code using `sudo agcm setup-code`. The initial certificate is self-signed; verify the node before trusting it.
 
-On the first node, answer **no** when asked to join an existing cluster; create the cluster and administrator account. Check whether setup will take over port 53 before accepting any changes.
+For the first node, explicitly choose **Create an independent cluster**. For every additional node, choose **Join an existing management cluster**, even when it needs different DNS filtering. Generate a policy-specific token on the destination cluster and verify the cluster ID and policy before joining. A failed or declined join never switches to independent creation. Check whether setup will take over port 53 before accepting any changes.
 
 If you need a particular stable version, use its published release URL and the matching `--version` option, for example:
 
@@ -100,12 +100,16 @@ Download the matching AMD64 or ARM64 `_setup.exe` installer from the [latest sta
 
 ### Add cluster members
 
-1. In the first node's web interface, open **Nodes → Add node** and generate a one-time enrollment token.
+1. In the destination cluster's web interface, open **Nodes → Add node**, select the existing DNS policy or **Adopt as a new policy**, then generate a one-time enrollment token. On its CLI, use `sudo agcm policies` to list policy IDs and `sudo agcm token --policy POLICY_ID` or `sudo agcm token --new-policy KidSafe`.
 2. Install the same release on the next machine using the instructions above.
 3. Choose to **Join an existing cluster**, provide the enrollment token and review the configuration before applying it.
 4. Confirm the new node is online and synchronized. Create a fresh token for each following node.
 
 A three-voter cluster can accept configuration changes with one voter unavailable. Existing DNS service can continue with the last applied policy even if the configuration quorum is lost.
+
+### Repair setup or migrate a cluster
+
+On an interrupted installation, run `sudo agcm setup-state`. If it reports recovery, do not delete certificates or start a fresh cluster. If membership is verified and DNS is synchronized, `sudo agcm setup-recover` completes the recorded setup. See [installation and staged migration](docs/INSTALL.md#staged-cluster-migration).
 
 ### Floating DNS service addresses
 

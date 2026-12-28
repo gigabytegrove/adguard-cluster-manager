@@ -71,6 +71,10 @@ func quietInstall(ctx context.Context, pkg, unit string, note func(string)) (boo
 
 func (a *App) provisionResolver(ctx context.Context, q SetupRequest, undo *[]func(), note func(string)) error {
 	r := &a.Cfg.Resolver
+	if q.AGH == "adopt" && r.Managed && platform.Service(ctx, a.res.ServiceName()).Active {
+		note("Keeping the existing managed resolver during adoption")
+		return nil
+	}
 	if r.Binary = findUnbound(); r.Binary == "" {
 		var err error
 		if runtime.GOOS == "windows" {

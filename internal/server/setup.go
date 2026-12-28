@@ -2,6 +2,7 @@ package server
 
 import (
 	"context"
+	"crypto/sha256"
 	"crypto/tls"
 	"crypto/x509"
 	"encoding/base64"
@@ -40,7 +41,9 @@ func pemOf(i *consensus.Identity) []byte {
 // SetupRequest describes a complete installation, interactive or unattended.
 type SetupRequest struct {
 	Mode           string `json:"mode"` // create or join
-	AGH            string `json:"agh"`  // fresh or adopt
+	ConfirmCreate  bool   `json:"confirmCreate"`
+	JoinReview     string `json:"joinReview"`
+	AGH            string `json:"agh"` // fresh or adopt
 	NodeName       string `json:"nodeName"`
 	Address        string `json:"address"` // address other nodes use
 	ClusterName    string `json:"clusterName"`
@@ -228,17 +231,22 @@ func decodeToken(s string) (t tokenBody, err error) {
 
 type (
 	enrollAsk struct {
-		Seed            map[string]json.RawMessage `json:"seed,omitempty"`
-		PreviewRevision uint64                     `json:"previewRevision,omitempty"`
-		ID              string                     `json:"id"`
-		Key             string                     `json:"key"`
-		Node            *model.Node                `json:"node,omitempty"`
-		CSR             string                     `json:"csr,omitempty"`
-		Hosts           []string                   `json:"hosts,omitempty"`
-		Version         string                     `json:"version"`
+		Seed               map[string]json.RawMessage `json:"seed,omitempty"`
+		PreviewRevision    uint64                     `json:"previewRevision,omitempty"`
+		ExpectedPolicyID   string                     `json:"expectedPolicyId,omitempty"`
+		ExpectedPolicyName string                     `json:"expectedPolicyName,omitempty"`
+		ExpectedNewPolicy  bool                       `json:"expectedNewPolicy,omitempty"`
+		ExpectedClusterID  string                     `json:"expectedClusterId,omitempty"`
+		ID                 string                     `json:"id"`
+		Key                string                     `json:"key"`
+		Node               *model.Node                `json:"node,omitempty"`
+		CSR                string                     `json:"csr,omitempty"`
+		Hosts              []string                   `json:"hosts,omitempty"`
+		Version            string                     `json:"version"`
 	}
 	enrollPreview struct {
 		NewPolicy   bool                       `json:"newPolicy"`
+		PolicyID    string                     `json:"policyId"`
 		PolicyName  string                     `json:"policyName"`
 		ClusterID   string                     `json:"clusterId"`
 		ClusterName string                     `json:"clusterName"`
@@ -294,8 +302,16 @@ func (a *App) enrollHandler() http.Handler {
 					err = errors.New("update the joining node to 1.1.0 or newer")
 					return
 				}
+				if agh.AtLeast(q.Version, "1.1.8") {
+					for _, n := range s.Nodes {
+						if !agh.AtLeast(n.Version, "1.1.8") {
+							err = errors.New("upgrade every destination cluster member to 1.1.8 or newer before enrollment")
+							return
+						}
+					}
+				}
 				if !final {
-					p := enrollPreview{ClusterID: s.Cluster.ID, ClusterName: s.Cluster.Name, Revision: pol.Revision, PolicyName: pol.Name, NewPolicy: t.NewPolicyName != "", Sections: map[string]json.RawMessage{}, Version: brand.Version}
+					p := enrollPreview{ClusterID: s.Cluster.ID, ClusterName: s.Cluster.Name, Revision: pol.Revision, PolicyID: pol.ID, PolicyName: pol.Name, NewPolicy: t.NewPolicyName != "", Sections: map[string]json.RawMessage{}, Version: brand.Version}
 					for _, n := range s.Nodes {
 						p.Nodes = append(p.Nodes, n.Name)
 					}
@@ -326,6 +342,12 @@ func (a *App) enrollHandler() http.Handler {
 }
 
 func (a *App) enroll(ctx context.Context, q enrollAsk) (*enrollReply, error) {
+	if a.retiring.Load() {
+		return nil, errors.New("cluster retirement is in progress")
+	}
+	if agh.AtLeast(q.Version, "1.1.8") && (q.ExpectedClusterID == "" || q.ExpectedPolicyID == "" || q.ExpectedPolicyName == "") {
+		return nil, errors.New("reviewed enrollment identity is required")
+	}
 	if !agh.AtLeast(q.Version, autoVIPVersion) {
 		return nil, errors.New("update the joining node to version " + autoVIPVersion + " or newer before enrolling")
 	}
@@ -381,7 +403,7 @@ func (a *App) enroll(ctx context.Context, q enrollAsk) (*enrollReply, error) {
 			q.Seed[k] = n
 		}
 	}
-	if _, err = a.propose(ctx, "node.enroll", who{Name: "enrollment", IP: hostOf(n.ClusterAddr)}, consensus.Enroll{TokenID: q.ID, Hash: secret.Hash(q.Key), Node: x, Seed: q.Seed, PreviewRevision: q.PreviewRevision}); err != nil {
+	if _, err = a.propose(ctx, "node.enroll", who{Name: "enrollment", IP: hostOf(n.ClusterAddr)}, consensus.Enroll{TokenID: q.ID, Hash: secret.Hash(q.Key), Node: x, Seed: q.Seed, PreviewRevision: q.PreviewRevision, ExpectedPolicyID: q.ExpectedPolicyID, ExpectedPolicyName: q.ExpectedPolicyName, ExpectedNewPolicy: q.ExpectedNewPolicy, ExpectedClusterID: q.ExpectedClusterID}); err != nil {
 		return nil, err
 	}
 	r.ClusterID, r.CA, r.Cert = cl.ID, cl.CACert, string(crt)
@@ -412,8 +434,11 @@ func askCluster(ctx context.Context, t tokenBody, override, path string, in, out
 		}
 		res, err := (&http.Client{Transport: tr, Timeout: 60 * time.Second}).Do(req)
 		if err != nil {
-			last = fmt.Errorf("%s: %w", ad, errors.Unwrap(err))
+			last = fmt.Errorf("%s: %w", ad, err)
 			tr.CloseIdleConnections()
+			if path == "/enroll/complete" {
+				return ad, last
+			}
 			continue
 		}
 		body, _ := io.ReadAll(io.LimitReader(res.Body, 64<<20))
@@ -437,48 +462,109 @@ type Difference struct {
 	Cluster json.RawMessage `json:"cluster"`
 }
 
-func (a *App) previewJoin(ctx context.Context, q SetupRequest) (map[string]any, error) {
-	t, err := decodeToken(q.Token)
-	if err != nil {
-		return nil, err
+// SetupJoinReview is returned to the wizard and bound to the final request.
+type SetupJoinReview struct {
+	ClusterID   string       `json:"clusterId"`
+	ClusterName string       `json:"clusterName"`
+	PolicyID    string       `json:"policyId"`
+	PolicyName  string       `json:"policyName"`
+	NewPolicy   bool         `json:"newPolicy"`
+	Nodes       []string     `json:"nodes"`
+	Revision    uint64       `json:"revision"`
+	Address     string       `json:"address"`
+	Differences []Difference `json:"differences"`
+	Version     string       `json:"version"`
+	Review      string       `json:"review"`
+}
+
+func validateSetupIntent(q SetupRequest) error {
+	switch q.Mode {
+	case "create":
+		if !q.ConfirmCreate || strings.TrimSpace(q.Token) != "" || q.JoinAddress != "" || q.JoinReview != "" {
+			return errors.New("explicitly confirm independent cluster creation without enrollment options")
+		}
+	case "join":
+		if q.ConfirmCreate || strings.TrimSpace(q.Token) == "" || q.JoinReview == "" {
+			return errors.New("choose and review an enrollment token before joining")
+		}
+	default:
+		return errors.New("choose whether to create or join a cluster")
 	}
+	if q.AGH != "fresh" && q.AGH != "adopt" {
+		return errors.New("choose a new or existing AdGuard Home")
+	}
+	return nil
+}
+
+func enrollmentReview(t tokenBody, p enrollPreview, diff []Difference) string {
+	// Do not put a token secret, password or DNS configuration into the receipt itself.
+	b, _ := json.Marshal(struct {
+		TokenID, Authority string
+		Preview            enrollPreview
+		Differences        []Difference
+	}{t.ID, t.CA, enrollPreview{ClusterID: p.ClusterID, ClusterName: p.ClusterName, PolicyID: p.PolicyID, PolicyName: p.PolicyName, NewPolicy: p.NewPolicy, Revision: p.Revision, Sections: p.Sections}, diff})
+	return fmt.Sprintf("%x", sha256.Sum256(b))
+}
+
+func (a *App) previewJoin(ctx context.Context, q SetupRequest) (*SetupJoinReview, error) {
+	review, _, _, err := a.reviewJoin(ctx, q)
+	return review, err
+}
+
+func (a *App) reviewJoin(ctx context.Context, q SetupRequest) (*SetupJoinReview, tokenBody, enrollPreview, error) {
+	t, err := decodeToken(q.Token)
 	var p enrollPreview
+	if err != nil {
+		return nil, t, p, err
+	}
 	ad, err := askCluster(ctx, t, q.JoinAddress, "/enroll/preview", enrollAsk{ID: t.ID, Key: t.Key, Version: brand.Version}, &p)
 	if err != nil {
-		return nil, err
+		return nil, t, p, err
+	}
+	if p.ClusterID == "" || p.PolicyID == "" || p.PolicyName == "" {
+		return nil, t, p, errors.New("the destination does not report an exact DNS policy identity; upgrade the destination cluster before enrollment")
 	}
 	diff := []Difference{}
 	if q.AGH == "adopt" {
+		if !isLocalURL(q.AGHURL) {
+			return nil, t, p, errors.New("enter the local AdGuard Home web address")
+		}
 		local, err := agh.ReadAll(ctx, agh.New(q.AGHURL, q.AGHUser, q.AGHPassword))
 		if err != nil {
-			return nil, err
+			return nil, t, p, err
 		}
-		for _, s := range agh.Sections {
-			if w, ok := p.Sections[s.Key]; ok && string(w) != string(local[s.Key]) {
-				diff = append(diff, Difference{s.Key, s.Title, local[s.Key], w})
+		if !p.NewPolicy {
+			for _, section := range agh.Sections {
+				if w, ok := p.Sections[section.Key]; ok && string(w) != string(local[section.Key]) {
+					diff = append(diff, Difference{section.Key, section.Title, local[section.Key], w})
+				}
 			}
 		}
 	}
-	return map[string]any{"clusterName": p.ClusterName, "policyName": p.PolicyName, "newPolicy": p.NewPolicy, "nodes": p.Nodes, "revision": p.Revision, "address": ad, "differences": diff, "version": p.Version}, nil
+	return &SetupJoinReview{ClusterID: p.ClusterID, ClusterName: p.ClusterName, PolicyID: p.PolicyID, PolicyName: p.PolicyName, NewPolicy: p.NewPolicy, Nodes: p.Nodes, Revision: p.Revision, Address: ad, Differences: diff, Version: p.Version, Review: enrollmentReview(t, p, diff)}, t, p, nil
 }
 
 func cfgWithBinary(b string) *nodecfgConfig { c := &nodecfgConfig{}; c.Resolver.Binary = b; return c }
 
 // runSetup performs the installation and undoes its changes if any step fails.
-func (a *App) runSetup(ctx context.Context, q SetupRequest) (err error) {
+func (a *App) reserveSetup() error {
 	s := a.setup
 	s.mu.Lock()
-	if s.busy || s.Done || a.C() != nil {
+	if s.busy || s.Done || a.C() != nil || a.Cfg.ClusterID != "" || a.setupRecoveryRequired() || a.residualIdentity() {
 		s.mu.Unlock()
 		return errors.New("setup is already running or finished")
 	}
 	s.busy, s.Steps, s.Error = true, nil, ""
 	s.log, _ = os.OpenFile(filepath.Join(a.Paths.Log, "setup.log"), os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600)
 	s.mu.Unlock()
+	return nil
+}
+
+func (a *App) runSetup(ctx context.Context, q SetupRequest) (err error) {
+	s := a.setup
 	var undo []func()
 	defer func() {
 		s.mu.Lock()
-		s.busy = false
 		if err != nil {
 			s.Error = secret.RedactText(err.Error())
 			if n := len(s.Steps); n > 0 {
@@ -496,7 +582,7 @@ func (a *App) runSetup(ctx context.Context, q SetupRequest) (err error) {
 		l := s.log
 		s.log = nil
 		s.mu.Unlock()
-		if err != nil {
+		if err != nil && !a.setupRecoveryRequired() {
 			for i := len(undo) - 1; i >= 0; i-- {
 				undo[i]()
 			}
@@ -507,6 +593,9 @@ func (a *App) runSetup(ctx context.Context, q SetupRequest) (err error) {
 		if l != nil {
 			l.Close()
 		}
+		s.mu.Lock()
+		s.busy = false
+		s.mu.Unlock()
 	}()
 	old, _ := json.Marshal(a.Cfg)
 	undo = append(undo, func() {
@@ -515,8 +604,21 @@ func (a *App) runSetup(ctx context.Context, q SetupRequest) (err error) {
 	})
 
 	s.step("Checking this machine")
-	if q.Mode != "create" && q.Mode != "join" {
-		return errors.New("choose whether to create or join a cluster")
+	if a.setupRecoveryRequired() {
+		return errors.New("an earlier setup reached cluster enrollment; recovery is required before another setup")
+	}
+	if err = validateSetupIntent(q); err != nil {
+		return err
+	}
+	target, err := a.migrationTarget()
+	if err != nil {
+		return err
+	}
+	if target != nil && q.AGH != "adopt" {
+		return errors.New("migration preserves the existing AdGuard Home; choose adoption")
+	}
+	if target != nil && q.Mode != "join" {
+		return errors.New("this node is migrating; creating an independent cluster is not permitted")
 	}
 	in := a.inspect(ctx)
 	if len(in.Blockers) > 0 {
@@ -547,11 +649,20 @@ func (a *App) runSetup(ctx context.Context, q SetupRequest) (err error) {
 			return err
 		}
 	} else {
-		if token, err = decodeToken(q.Token); err != nil {
+		var review *SetupJoinReview
+		review, token, preview, err = a.reviewJoin(ctx, q)
+		if err != nil {
 			return err
 		}
-		if _, err = askCluster(ctx, token, q.JoinAddress, "/enroll/preview", enrollAsk{ID: token.ID, Key: token.Key, Version: brand.Version}, &preview); err != nil {
-			return err
+		q.JoinAddress = review.Address
+		if target != nil && (target.ClusterID != preview.ClusterID || target.PolicyID != preview.PolicyID || target.NewPolicy != preview.NewPolicy) {
+			return errors.New("enrollment token does not match the saved migration target")
+		}
+		if review.Review != q.JoinReview {
+			return errors.New("the destination policy or configuration changed; review the enrollment again")
+		}
+		if len(review.Differences) > 0 && !q.AcceptReplace {
+			return errors.New("the selected policy would replace local DNS settings; review and accept the differences first")
 		}
 	}
 	a.Cfg.NodeName = q.NodeName
@@ -592,17 +703,21 @@ func (a *App) runSetup(ctx context.Context, q SetupRequest) (err error) {
 		}
 	}
 
+	if q.Mode == "join" && q.AGH == "adopt" && !preview.NewPolicy && !q.AcceptReplace {
+		for k, w := range preview.Sections {
+			if v, ok := local[k]; ok && string(v) != string(w) {
+				return errors.New("the cluster would replace settings on this node; review and accept the differences first")
+			}
+		}
+	}
+	// Persist before any operation that can commit cluster identity.
+	if err = a.markSetupPending(q.Mode, preview); err != nil {
+		return err
+	}
 	if q.Mode == "create" {
 		s.step("Creating the cluster")
 		err = a.createCluster(ctx, q, local)
 	} else {
-		if q.AGH == "adopt" && !q.AcceptReplace {
-			for k, w := range preview.Sections {
-				if v, ok := local[k]; ok && string(v) != string(w) {
-					return errors.New("the cluster would replace settings on this node; review and accept the differences first")
-				}
-			}
-		}
 		s.step("Joining " + preview.ClusterName)
 		var seed map[string]json.RawMessage
 		if preview.NewPolicy {
@@ -610,13 +725,18 @@ func (a *App) runSetup(ctx context.Context, q SetupRequest) (err error) {
 			pol := resolver.Default()
 			pol.LocalRecords = []resolver.Record{}
 			seed[resolverSection] = agh.Canon(pol)
+			if target != nil && len(target.SeedResolver) > 0 {
+				seed[resolverSection] = target.SeedResolver
+			} else if raw, e := os.ReadFile(a.file("detached-resolver-policy.json")); e == nil && json.Valid(raw) {
+				seed[resolverSection] = json.RawMessage(raw)
+			}
 		}
-		err = a.joinCluster(ctx, q, token, seed, preview.Revision)
+		err = a.joinCluster(ctx, q, token, seed, preview)
 	}
 	if err != nil {
 		return err
 	}
-	undo = append(undo, func() { a.leaveLocal() })
+	// Membership is committed. Preserve it if DNS or subsequent provisioning needs repair.
 
 	s.step("Applying the cluster configuration")
 	a.rec.kick()
@@ -630,8 +750,7 @@ func (a *App) runSetup(ctx context.Context, q SetupRequest) (err error) {
 			s.note(st.Error)
 		}
 		if st.Status == "partial" || time.Now().After(end) { // for example one list server is offline; retries continue
-			s.note("Some settings are still pending and will be retried: " + st.Error)
-			break
+			return fmt.Errorf("membership established, but DNS configuration is not fully synchronized: %s", st.Error)
 		}
 		time.Sleep(500 * time.Millisecond)
 	}
@@ -646,16 +765,19 @@ func (a *App) runSetup(ctx context.Context, q SetupRequest) (err error) {
 	if derr != nil {
 		if q.Mode == "join" { // the node is enrolled; keep it so that it can be repaired from the interface
 			s.note("DNS does not answer yet: " + derr.Error())
-			return nil
+			return fmt.Errorf("node enrolled, but DNS does not answer yet; repair DNS before using this node: %w", derr)
 		}
 		return fmt.Errorf("DNS does not answer after installation: %w", derr)
 	}
 	s.note("DNS answered on " + a.Cfg.AGH.DNSAddr)
-	return nil
+	return a.finishSetupRecovery(ctx)
 }
 
 func (a *App) createCluster(ctx context.Context, q SetupRequest, local map[string]json.RawMessage) error {
 	id := secret.ID("cluster")
+	if err := a.markSetupPending("create", enrollPreview{ClusterID: id, PolicyID: model.DefaultPolicyID}); err != nil {
+		return err
+	}
 	ca, caKey, err := pki.NewCA(id, q.ClusterName)
 	if err != nil {
 		return err
@@ -729,7 +851,7 @@ func (a *App) createCluster(ctx context.Context, q SetupRequest, local map[strin
 	}
 }
 
-func (a *App) joinCluster(ctx context.Context, q SetupRequest, t tokenBody, seed map[string]json.RawMessage, revision uint64) error {
+func (a *App) joinCluster(ctx context.Context, q SetupRequest, t tokenBody, seed map[string]json.RawMessage, preview enrollPreview) error {
 	csr, key, err := pki.NewCSR(a.Cfg.NodeID)
 	if err != nil {
 		return err
@@ -737,8 +859,12 @@ func (a *App) joinCluster(ctx context.Context, q SetupRequest, t tokenBody, seed
 	ok, why := a.vip.Supported()
 	n := model.Node{ID: a.Cfg.NodeID, Name: q.NodeName, ClusterAddr: a.Cfg.ClusterAddr, MgmtAddr: a.Cfg.MgmtAddr, OS: runtime.GOOS, Arch: platform.Arch(), Version: brand.Version, VIPCapable: ok, VIPReason: why}
 	var r enrollReply
-	if _, err = askCluster(ctx, t, q.JoinAddress, "/enroll/complete", enrollAsk{ID: t.ID, Key: t.Key, Node: &n, Seed: seed, PreviewRevision: revision, CSR: string(csr), Hosts: append(localHosts(), q.NodeName, q.Address), Version: brand.Version}, &r); err != nil {
+	if _, err = askCluster(ctx, t, q.JoinAddress, "/enroll/complete", enrollAsk{ID: t.ID, Key: t.Key, Node: &n, Seed: seed, PreviewRevision: preview.Revision, ExpectedPolicyID: preview.PolicyID, ExpectedPolicyName: preview.PolicyName, ExpectedNewPolicy: preview.NewPolicy, ExpectedClusterID: preview.ClusterID, CSR: string(csr), Hosts: append(localHosts(), q.NodeName, q.Address), Version: brand.Version}, &r); err != nil {
 		return err
+	}
+	fp, err := pkiFingerprint(r.CA)
+	if err != nil || fp != t.CA || r.ClusterID != preview.ClusterID || len(r.ClusterKey) != 32 {
+		return errors.New("enrollment reply does not match the reviewed cluster identity")
 	}
 	if err = errors.Join(a.saveIdentity([]byte(r.CA), []byte(r.Cert), key), secret.WriteFile(a.file("cluster.key"), r.ClusterKey, 0o600)); err != nil {
 		return err
@@ -758,7 +884,18 @@ func (a *App) joinCluster(ctx context.Context, q SetupRequest, t tokenBody, seed
 	}
 	for i := 0; i < 240; i++ { // wait for the leader to send the replicated state
 		ready := false
-		a.read(func(s *model.State) { ready = s.Nodes[a.Cfg.NodeID] != nil })
+		mismatch := false
+		a.read(func(s *model.State) {
+			if s.Cluster.ID == "" || s.Nodes[a.Cfg.NodeID] == nil {
+				return
+			}
+			pol := s.NodePolicy(a.Cfg.NodeID)
+			ready = s.Cluster.ID == preview.ClusterID && pol != nil && pol.ID == preview.PolicyID
+			mismatch = !ready
+		})
+		if mismatch {
+			return errors.New("replicated membership does not match the reviewed cluster and policy; recovery is required")
+		}
 		if ready {
 			return nil
 		}
@@ -773,6 +910,15 @@ func (a *App) joinCluster(ctx context.Context, q SetupRequest, t tokenBody, seed
 
 // leaveLocal forgets cluster membership on this machine. DNS keeps its last configuration.
 func (a *App) leaveLocal() {
+	var resolverSeed json.RawMessage
+	a.read(func(s *model.State) {
+		if pol := s.NodePolicy(a.Cfg.NodeID); pol != nil {
+			resolverSeed = pol.Sections[resolverSection].Value
+		}
+	})
+	if len(resolverSeed) > 0 {
+		_ = secret.WriteFile(a.file("detached-resolver-policy.json"), resolverSeed, 0o600)
+	}
 	a.stopCluster(false)
 	a.setFSM(nil)
 	a.mux.SetIdentity(nil)
@@ -836,5 +982,95 @@ func (a *App) rotateCert(ctx context.Context) error {
 		defer cancel()
 		_, _ = a.propose(c, "node.patch", system, consensus.NodePatch{ID: a.Cfg.NodeID, DropPrevCert: true})
 	}()
+	return nil
+}
+
+// A journal is retained across service restarts whenever cluster creation or
+// enrollment might have committed. It contains no token secret or password.
+func (a *App) setupRecoveryRequired() bool {
+	_, err := os.Stat(a.file("setup-pending.json"))
+	return !os.IsNotExist(err)
+}
+
+func (a *App) markSetupPending(mode string, p enrollPreview) error {
+	b, err := json.Marshal(map[string]string{"mode": mode, "clusterId": p.ClusterID, "policyId": p.PolicyID, "nodeId": a.Cfg.NodeID})
+	if err != nil {
+		return err
+	}
+	return secret.WriteFile(a.file("setup-pending.json"), b, 0o600)
+}
+
+func (a *App) setupMembershipVerified() (verified bool) {
+	if a.C() == nil {
+		return false
+	}
+	identity, err := a.identity()
+	if err != nil {
+		return false
+	}
+	ca, err := pki.ParseCert(identity.CA)
+	if err != nil {
+		return false
+	}
+	leaf, err := x509.ParseCertificate(identity.Cert.Certificate[0])
+	if err != nil {
+		return false
+	}
+	fp := pki.Fingerprint(leaf)
+	a.read(func(s *model.State) {
+		n := s.Nodes[a.Cfg.NodeID]
+		expected, e := pkiFingerprint(s.Cluster.CACert)
+		verified = e == nil && expected == pki.Fingerprint(ca) && s.Cluster.ID != "" && s.Cluster.ID == a.Cfg.ClusterID && n != nil && (n.CertFP == fp || n.PrevCertFP == fp) && s.NodePolicy(a.Cfg.NodeID) != nil
+	})
+	return
+}
+func (a *App) residualIdentity() bool {
+	if a.Cfg.ClusterID != "" {
+		return false
+	}
+	for _, f := range []string{"ca.pem", "node.pem", "node.key", "cluster.key"} {
+		if _, err := os.Stat(a.file(f)); !os.IsNotExist(err) {
+			return true
+		}
+	}
+	return false
+}
+
+func (a *App) finishSetupRecovery(ctx context.Context) error {
+	b, err := os.ReadFile(a.file("setup-pending.json"))
+	if err != nil {
+		return err
+	}
+	var m map[string]string
+	if err = json.Unmarshal(b, &m); err != nil {
+		return err
+	}
+	matched := false
+	var revision uint64
+	a.read(func(s *model.State) {
+		pol := s.NodePolicy(a.Cfg.NodeID)
+		matched = m["nodeId"] == a.Cfg.NodeID && m["clusterId"] == s.Cluster.ID && s.Cluster.ID == a.Cfg.ClusterID && pol != nil && pol.ID == m["policyId"]
+		if pol != nil {
+			revision = pol.Revision
+		}
+	})
+	if !matched || !a.setupMembershipVerified() {
+		return errors.New("local membership does not match the saved enrollment intent")
+	}
+	if st := a.rec.state(); st.Status != "synced" || model.PolicyID(st.PolicyID) != m["policyId"] || st.Revision != revision {
+		return errors.New("DNS settings are not synchronized yet")
+	}
+	if err = dnsprobe.Health(ctx, a.Cfg.AGH.DNSAddr, a.healthFallback()); err != nil {
+		return err
+	}
+	if err = os.Remove(a.file("detached-resolver-policy.json")); err != nil && !os.IsNotExist(err) {
+		return err
+	}
+	if err = os.Remove(a.file("migration-target.json")); err != nil && !os.IsNotExist(err) {
+		return err
+	}
+	if err = os.Remove(a.file("setup-pending.json")); err != nil {
+		return err
+	}
 	return nil
 }

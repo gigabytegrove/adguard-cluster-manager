@@ -13,6 +13,7 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"os"
 	"path"
 	"slices"
 	"sort"
@@ -117,6 +118,25 @@ func (a *App) webHandler() http.Handler {
 	a.setupRoutes(public)
 	a.apiRoutes(public, need)
 	a.policyRoutes(need)
+	a.migrationRoutes(need)
+	need(model.RoleAdmin, "POST /setup/recover", func(_ http.ResponseWriter, r *http.Request) (any, error) {
+		a.setup.mu.Lock()
+		if a.setup.busy {
+			a.setup.mu.Unlock()
+			return nil, fail(409, "Setup is still running")
+		}
+		a.setup.busy = true
+		a.setup.mu.Unlock()
+		defer func() { a.setup.mu.Lock(); a.setup.busy = false; a.setup.mu.Unlock() }()
+		if err := a.finishSetupRecovery(r.Context()); err != nil {
+			return nil, err
+		}
+		a.setup.mu.Lock()
+		a.setup.Done, a.setup.Error, a.setup.code = true, "", ""
+		a.setup.mu.Unlock()
+		os.Remove(a.file("setup-code"))
+		return okay, nil
+	})
 	m.HandleFunc("/api/", func(w http.ResponseWriter, _ *http.Request) { writeErr(w, fail(404, "Unknown address")) })
 	m.Handle("/", assets())
 	return secureHeaders(m)
@@ -178,7 +198,9 @@ func (a *App) setupRoutes(public func(string, handler)) {
 		s := a.setup
 		s.mu.Lock()
 		defer s.mu.Unlock()
-		out := map[string]any{"product": brand.Name, "version": brand.Version, "needed": a.C() == nil && !s.Done, "member": a.Cfg.ClusterID != "", "busy": s.busy}
+		verified := a.setupMembershipVerified()
+		recovery := a.setupRecoveryRequired() || a.residualIdentity() || a.Cfg.ClusterID != "" && !verified
+		out := map[string]any{"product": brand.Name, "version": brand.Version, "needed": a.C() == nil && !s.Done && !recovery, "member": a.Cfg.ClusterID != "", "busy": s.busy, "verifiedMember": verified, "recoveryRequired": recovery}
 		// Progress is visible only to whoever holds the setup code or is on this machine.
 		if s.busy || s.Error != "" || s.Done {
 			out["steps"], out["error"], out["done"] = s.Steps, s.Error, s.Done
@@ -187,6 +209,9 @@ func (a *App) setupRoutes(public func(string, handler)) {
 	})
 	guard := func(h handler) handler {
 		return func(w http.ResponseWriter, r *http.Request) (any, error) {
+			if a.setupRecoveryRequired() || a.residualIdentity() {
+				return nil, fail(409, "Incomplete enrollment requires recovery before setup can run")
+			}
 			if a.C() != nil || a.Cfg.ClusterID != "" {
 				return nil, fail(409, "This node is already set up")
 			}
@@ -203,7 +228,11 @@ func (a *App) setupRoutes(public func(string, handler)) {
 		}
 	}
 	public("GET /setup/inspect", guard(func(_ http.ResponseWriter, r *http.Request) (any, error) {
-		return map[string]any{"machine": a.inspect(r.Context()), "discovered": a.discoveredList()}, nil
+		target, err := a.migrationTarget()
+		if err != nil {
+			return nil, err
+		}
+		return map[string]any{"machine": a.inspect(r.Context()), "discovered": a.discoveredList(), "migrationTarget": target}, nil
 	}))
 	public("POST /setup/adguard-check", guard(func(_ http.ResponseWriter, r *http.Request) (any, error) {
 		q, err := body[SetupRequest](r)
@@ -245,11 +274,11 @@ func (a *App) setupRoutes(public func(string, handler)) {
 		if err != nil {
 			return nil, err
 		}
-		a.setup.mu.Lock()
-		busy := a.setup.busy
-		a.setup.mu.Unlock()
-		if busy {
-			return nil, fail(409, "Setup is already running")
+		if err = validateSetupIntent(q); err != nil {
+			return nil, fail(400, err.Error())
+		}
+		if err = a.reserveSetup(); err != nil {
+			return nil, fail(409, err.Error())
 		}
 		go func() {
 			ctx, cancel := context.WithTimeout(a.ctx, 25*time.Minute)

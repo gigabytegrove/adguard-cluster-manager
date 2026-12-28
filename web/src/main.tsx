@@ -178,7 +178,7 @@ function App() {
   const start = async () => {
     try {
       const s = await api<Any>('GET', '/setup/status')
-      if (s.needed || s.busy) { set('setup'); return }
+      if (s.needed || s.busy || (s.recoveryRequired && !s.verifiedMember)) { set('setup'); return }
       const m = await api<Any>('GET', '/auth/me')
       setCsrf(m.csrf); setMe(m); putMe(m); set('in')
     } catch (e) {

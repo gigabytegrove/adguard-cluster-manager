@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'preact/hooks'
-import { ago, Any, api, bytes, can, go, policyID, ms, num, pct, span, useApi, useLocation, when } from '../lib'
+import { ago, Any, api, bytes, can, go, ms, num, pct, span, useApi, useLocation, when } from '../lib'
 import { Button, Chart, Check, confirmThen, Copy, Data, Dialog, Empty, Facts, Input, Link, Notice, Page, Problem, Section, Select, State, Tabs, toast, useAction } from '../ui'
 import { NodeNetworks } from './networks'
 import { SyncTable } from './sync'
@@ -8,8 +8,10 @@ import { Meter, nodeHealth, syncWords } from './shared'
 export function Nodes() {
   const q = useApi<Any[]>('/nodes', ['cluster', 'status', 'sync', 'vip'], 15000)
   const [add, setAdd] = useState(false)
+  const [migrate, setMigrate] = useState(false)
+  const status=useApi<Any>("/setup/status",["cluster","sync"],10000)
   const policies=useApi<Any>('/policies',['config','cluster'])
-  return <Page title="Nodes" about="Each node runs its own AdGuard Home and resolver." actions={<><Link to="/policies" class="btn">DNS Policies</Link>{can('admin') && <Button kind="primary" onClick={() => setAdd(true)}>Add node</Button>}</>}>
+  return <Page title="Nodes" about="Each node runs its own AdGuard Home and resolver." actions={<><Link to="/policies" class="btn">DNS Policies</Link>{can('admin') && <><Button onClick={() => setMigrate(true)}>Migrate cluster</Button>{status.data?.recoveryRequired && status.data?.verifiedMember && <Button onClick={() => confirmThen({title:'Complete interrupted enrollment?',body:'Verifies the saved cluster and policy, current synchronization and DNS before clearing recovery status.',action:'Verify enrollment',run:async()=>{await api('POST','/setup/recover',{});await status.reload();toast('Enrollment verified')}})}>Verify enrollment</Button>}<Button kind="primary" onClick={() => setAdd(true)}>Add node</Button></>}</>}>
     <Data q={q} skeleton="table">{d => <div class="panel overflow-x-auto"><table class="tbl"><thead><tr><th>Node</th><th>State</th><th>Role</th><th>Configuration</th><th class="num">DNS check</th><th class="num">Requests</th><th class="num">CPU</th><th class="num">Memory</th><th>Version</th></tr></thead><tbody>
       {d.map(n => { const l = n.live, [t, w] = nodeHealth(n), s = l && syncWords[l.sync.status]; return <tr key={n.id} data-link onClick={() => go('/nodes/' + n.id)}>
         <td><Link to={'/nodes/' + n.id} class="font-semibold">{n.name}</Link><div class="hint mono">{n.clusterAddr.replace(/:\d+$/, '')}</div><div class="hint">{policies.data?.policies.find((p:Any)=>p.id===(n.policyId||'default'))?.name||'Default'}</div></td>
@@ -19,10 +21,38 @@ export function Nodes() {
           : <td colSpan={5} class="text-dim">No current data. {n.error}</td>}
         <td>{n.version}</td></tr> })}</tbody></table></div>}</Data>
     {add && <AddNode onClose={() => setAdd(false)} />}
+    {migrate && <MigrateCluster onClose={() => setMigrate(false)} />}
   </Page>
 }
 
-export function AddNode({ onClose, initialPolicy = policyID() }: { onClose: () => void; initialPolicy?: string }) {
+function MigrateCluster({onClose}:{onClose:()=>void}) {
+ const [token,setToken]=useState('')
+ const [address,setAddress]=useState('')
+ const [preview,setPreview]=useState<Any>(null)
+ const [confirm,setConfirm]=useState('')
+ const [pass,setPass]=useState('')
+ const [repeat,setRepeat]=useState('')
+ const [result,setResult]=useState<Any>(null)
+ const act=useAction()
+ const clear=()=>{setPreview(null);setConfirm('')}
+ return <Dialog title="Migrate this cluster into another" wide onClose={onClose} footer={<Button disabled={act.busy} onClick={onClose}>Close</Button>}>
+   {result ? <><Notice t="ok" title="Source identity retired">Encrypted backup: {result.backup}. AdGuard Home keeps its last DNS configuration.</Notice><p>Run <span class="mono">agcm setup-code</span> on this node, then open setup and use the same policy-specific token. Independent cluster creation is disabled.</p><Button kind="primary" onClick={()=>location.reload()}>Open setup</Button></> : <>
+   <Notice t="warn" title="Move the last source member only">For a multi-node source cluster, migrate non-leader members using the source Nodes page first. Move clients off source virtual addresses and remove source VIPs and service networks before retiring the final member. Do not uninstall AdGuard Home.</Notice>
+   <p>On the destination cluster, open Nodes → Add node, choose the existing DNS policy or create a separate policy, then generate a one-use token.</p>
+   <Input label="Destination enrollment token" type="password" value={token} onChange={v=>{setToken(v.trim());clear()}} autocomplete="off"/>
+   <Input label="Destination cluster address (optional)" value={address} onChange={v=>{setAddress(v);clear()}}/>
+   <Button disabled={!token||act.busy} busy={act.busy} onClick={()=>void act.run(async()=>setPreview(await api('POST','/migration/preview',{token,joinAddress:address})))}>Verify destination</Button>
+   {preview && <><Facts cols={1} items={ [['Source cluster ID',preview.sourceId],['Destination cluster',preview.destination.clusterName],['Destination cluster ID',preview.destination.clusterId],['DNS policy',preview.destination.policyName],['Policy ID',preview.destination.policyId],['Policy type',preview.destination.newPolicy?'New policy from adopted DNS settings':'Existing policy']] }/>
+   <Input label="Encrypted backup passphrase" type="password" value={pass} onChange={setPass} autocomplete="new-password"/>
+   <Input label="Repeat backup passphrase" type="password" value={repeat} onChange={setRepeat} autocomplete="new-password"/>
+   <Input label="Type the source cluster ID to confirm its retirement" value={confirm} onChange={setConfirm}/>
+   <Button kind="danger" disabled={confirm!==preview.sourceId||pass.length<10||pass!==repeat} busy={act.busy} onClick={()=>void act.run(async()=>setResult(await api('POST','/migration/prepare',{token,joinAddress:address,sourceId:confirm,review:preview.destination.review,passphrase:pass})))}>Back up and retire source identity</Button></>}
+   <Problem text={act.error}/>
+   </>}
+ </Dialog>
+}
+
+export function AddNode({ onClose, initialPolicy = '' }: { onClose: () => void; initialPolicy?: string }) {
   const [f, set] = useState({ minutes: '60', role: '', policyId:initialPolicy,newPolicyName:'' })
   const policies=useApi<Any>('/policies',['config','cluster'])
   const [tok, setTok] = useState<Any>(null)
@@ -36,8 +66,8 @@ export function AddNode({ onClose, initialPolicy = policyID() }: { onClose: () =
       ? selected || (f.policyId === 'new' && !!f.newPolicyName.trim())
       : f.policyId === 'default')
   useEffect(() => {
-    if (policies.data && !policies.data.ready && f.policyId !== 'default') {
-      set(old => ({ ...old, policyId: 'default', newPolicyName: '' }))
+    if (policies.data && !policies.data.ready && f.policyId !== 'default' && f.policyId !== '') {
+      set(old => ({ ...old, policyId: '', newPolicyName: '' }))
     }
   }, [policies.data, f.policyId])
   return <Dialog title="Add a node" wide onClose={onClose} footer={<Button onClick={onClose}>Close</Button>}>
@@ -46,10 +76,10 @@ export function AddNode({ onClose, initialPolicy = policyID() }: { onClose: () =
       <ol class="list-decimal pl-5 grid gap-1.5 max-w-[46rem]"><li>Install this software on the other machine.</li><li>Open its setup page, choose “Join a cluster”, and paste a token from here.</li></ol>
       <div class="grid sm:grid-cols-2 gap-4"><Select label="Token stays valid for" value={f.minutes} onChange={minutes => set({ ...f, minutes })} options={[['15', '15 minutes'], ['60', '1 hour'], ['1440', '1 day'], ['10080', '7 days']]} />
         <Select label="Role" value={f.role} onChange={role => set({ ...f, role })} options={[['', 'Automatic (recommended)'], ['voter', 'Always a voter'], ['nonvoter', 'Always a replica without a vote']]} /></div>
-      {policies.data?.ready&&<><Select label="DNS policy" value={f.policyId} onChange={policyId=>set({...f,policyId})} options={[...policies.data.policies.map((p:Any)=>[p.id,p.name]),['new','Adopt as a new policy']]}/>{f.policyId==='new'&&<Input label="New policy name" value={f.newPolicyName} onChange={newPolicyName=>set({...f,newPolicyName})} hint="The joining server's existing DNS configuration becomes the new policy."/>}</>}
+      {policies.data?.ready&&<><Select label="DNS policy" value={f.policyId} onChange={policyId=>set({...f,policyId})} options={[[ '', 'Select DNS policy' ],...policies.data.policies.map((p:Any)=>[p.id,p.name]),['new','Adopt as a new policy']]}/>{f.policyId==='new'&&<Input label="New policy name" value={f.newPolicyName} onChange={newPolicyName=>set({...f,newPolicyName})} hint="The joining server's existing DNS configuration becomes the new policy."/>}</>}
       {policies.loading && <p role="status">Checking available DNS policies…</p>}
       {policies.error && <Problem text={policies.error}/>}
-      {policies.data && !policies.data.ready && <Notice t="warn" title="Additional policies are not available yet">This node will join the default policy. Update every existing cluster member to a policy-capable version first.</Notice>}
+      {policies.data && !policies.data.ready && <Notice t="warn" title="Additional policies are not available yet">Only the default policy is available. Update every existing cluster member to a policy-capable version first.<Select label="DNS policy" value={f.policyId} onChange={policyId=>set({...f,policyId})} options={[[ '', 'Select DNS policy' ],['default','Default']]}/></Notice>}
       <Problem text={act.error} />
       <div><Button kind="primary" disabled={!validPolicy} busy={act.busy} onClick={() => void act.run(async () => setTok(await api('POST', '/enroll-tokens', { minutes: Number(f.minutes), role: f.role,policyId:f.policyId==='new'?'default':f.policyId,newPolicyName:f.policyId==='new'?f.newPolicyName:'' })))}>Create token</Button></div>
     </> : <>

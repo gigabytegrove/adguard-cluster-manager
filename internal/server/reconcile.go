@@ -69,6 +69,9 @@ func (r *reconciler) reset() {
 	r.mu.Lock()
 	r.marks = map[string]mark{}
 	r.lastAck = model.ApplyStatus{}
+	r.policyID = ""
+	r.publish(SyncState{Status: "waiting", Sections: map[string]string{}})
+	_ = r.a.DB.Set("marksPolicy", r.policyID)
 	_ = r.a.DB.Set("marks", r.marks)
 	r.mu.Unlock()
 }

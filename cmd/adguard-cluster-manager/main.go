@@ -35,6 +35,10 @@ Usage: %s <command> [options]
   setup            Install and configure this node (interactive, or with --unattended)
   status           Show cluster and node status
   token            Create an enrollment token for another node
+  policies         List DNS policies on this cluster
+  migrate          Prepare this last source node for enrollment into another cluster
+  setup-recover    Verify and finish an interrupted enrollment without resetting identity
+  setup-state      Report whether setup is needed, busy, complete or requires recovery
   setup-code       Show the code that unlocks the setup page
   reset-password   Set a new password for a user
   set              Change a local setting such as a listening address
@@ -60,6 +64,14 @@ func main() {
 		err = status(args)
 	case "token":
 		err = token(args)
+	case "policies":
+		err = policies(args)
+	case "migrate":
+		err = migrate(args)
+	case "setup-recover":
+		err = setupRecover(args)
+	case "setup-state":
+		err = setupState(args)
 	case "setup-code":
 		err = setupCode()
 	case "reset-password":
@@ -124,20 +136,110 @@ func setupCode() error {
 	return nil
 }
 
-func ask(r *bufio.Reader, q, def string) string {
+type setupPrompter struct {
+	r   *bufio.Reader
+	err error
+}
+
+func (p *setupPrompter) line() string {
+	if p.err != nil {
+		return ""
+	}
+	s, err := p.r.ReadString('\n')
+	if err != nil {
+		p.err = errors.New("setup input ended; no installation was started")
+		return ""
+	}
+	return strings.TrimRight(s, "\r\n")
+}
+func (p *setupPrompter) ask(q, def string) string {
 	if def != "" {
 		q += " [" + def + "]"
 	}
 	fmt.Print(q + ": ")
-	s, _ := r.ReadString('\n')
-	if s = strings.TrimSpace(s); s == "" {
+	s := strings.TrimSpace(p.line())
+	if p.err != nil {
+		return ""
+	}
+	if s == "" {
 		return def
 	}
 	return s
 }
-func yes(r *bufio.Reader, q string, def bool) bool {
+func (p *setupPrompter) yes(q string, def bool) bool {
 	d := map[bool]string{true: "yes", false: "no"}[def]
-	return strings.HasPrefix(strings.ToLower(ask(r, q+" (yes/no)", d)), "y")
+	for p.err == nil {
+		switch strings.ToLower(p.ask(q+" (yes/no)", d)) {
+		case "yes", "y":
+			return true
+		case "no", "n":
+			return false
+		}
+		if p.err == nil {
+			fmt.Println("Enter yes or no.")
+		}
+	}
+	return false
+}
+func (p *setupPrompter) password() string {
+	restore := echoOff()
+	defer restore()
+	s := p.line()
+	fmt.Println()
+	return s
+}
+
+type setupStatus struct {
+	Needed, Member, VerifiedMember, RecoveryRequired, Busy, Done bool
+	Error                                                        string
+	Steps                                                        []server.SetupStep
+}
+
+func getSetupStatus(c *client) (setupStatus, error) {
+	var s setupStatus
+	err := c.do("GET", "/setup/status", nil, &s)
+	return s, err
+}
+func setupRecover(args []string) error {
+	if len(args) != 0 {
+		return errors.New("usage: agcm setup-recover")
+	}
+	c, err := newClient(platform.DefaultPaths())
+	if err != nil {
+		return err
+	}
+	if err = c.do("POST", "/setup/recover", nil, nil); err != nil {
+		return err
+	}
+	fmt.Println("Verified membership and DNS; enrollment completed.")
+	return nil
+}
+
+func setupState(args []string) error {
+	if len(args) != 0 {
+		return errors.New("usage: agcm setup-state")
+	}
+	c, err := newClient(platform.DefaultPaths())
+	if err != nil {
+		return err
+	}
+	s, err := getSetupStatus(c)
+	if err != nil {
+		return err
+	}
+	switch {
+	case s.Busy:
+		fmt.Println("busy")
+	case s.RecoveryRequired:
+		fmt.Println("recovery")
+	case s.VerifiedMember:
+		fmt.Println("member")
+	case s.Needed:
+		fmt.Println("needed")
+	default:
+		fmt.Println("recovery")
+	}
+	return nil
 }
 
 func readSecret(v, file string) (string, error) {
@@ -182,9 +284,28 @@ func setup(args []string) error {
 	if err := needRoot(); err != nil {
 		return err
 	}
+	if *create && (*join != "" || *joinFile != "" || q.JoinAddress != "") {
+		return errors.New("--create cannot be combined with enrollment options")
+	}
+	if *join != "" && *joinFile != "" {
+		return errors.New("use only one of --join or --join-file")
+	}
 	p := platform.DefaultPaths()
 	var code string
 	for i := 0; ; i++ { // the service may still be starting
+		if local, e := newClient(p); e == nil {
+			if state, e := getSetupStatus(local); e == nil {
+				if state.Busy {
+					return errors.New("setup is already running; open the management interface for progress")
+				}
+				if state.RecoveryRequired {
+					return errors.New("earlier enrollment requires recovery; do not create another cluster")
+				}
+				if state.VerifiedMember {
+					return errors.New("this node is already a verified cluster member")
+				}
+			}
+		}
 		if b, err := os.ReadFile(filepath.Join(p.Config, "setup-code")); err == nil {
 			code = strings.TrimSpace(string(b))
 			if _, err := os.Stat(server.LocalAccessFile(p.Run)); err == nil {
@@ -202,20 +323,34 @@ func setup(args []string) error {
 	}
 	c.setupCode = code
 	var ins struct {
-		Machine    server.Inspection   `json:"machine"`
-		Discovered []server.Discovered `json:"discovered"`
+		Machine         server.Inspection                         `json:"machine"`
+		Discovered      []server.Discovered                       `json:"discovered"`
+		MigrationTarget *struct{ ClusterName, PolicyName string } `json:"migrationTarget"`
 	}
 	if err = c.do("GET", "/setup/inspect", nil, &ins); err != nil {
 		return err
 	}
 	m := ins.Machine
-	q.Token = *join
+	q.Token = strings.TrimSpace(*join)
 	if *joinFile != "" {
 		if q.Token, err = readSecret("", *joinFile); err != nil {
 			return err
 		}
 	}
-	q.Mode, q.AGH = "create", "fresh"
+	q.Token = strings.TrimSpace(q.Token)
+	if *joinFile != "" && q.Token == "" {
+		return errors.New("the enrollment token file is empty")
+	}
+	if ins.MigrationTarget != nil {
+		if *create {
+			return errors.New("this node is migrating and cannot create an independent cluster")
+		}
+		fmt.Printf("Migration destination: %s / %s\n", ins.MigrationTarget.ClusterName, ins.MigrationTarget.PolicyName)
+	}
+	q.Mode, q.AGH = "", "fresh"
+	if *create {
+		q.Mode = "create"
+	}
 	if q.Token != "" {
 		q.Mode = "join"
 	}
@@ -239,6 +374,18 @@ func setup(args []string) error {
 		if !*create && q.Token == "" {
 			return errors.New("use --create or --join")
 		}
+		q.ConfirmCreate = *create
+		if q.Mode == "join" {
+			var review server.SetupJoinReview
+			if err = c.do("POST", "/setup/join-preview", q, &review); err != nil {
+				return err
+			}
+			q.JoinReview = review.Review
+			fmt.Printf("Joining cluster %q (%s), DNS policy %q (%s)\n", review.ClusterName, review.ClusterID, review.PolicyName, review.PolicyID)
+			if len(review.Differences) > 0 && !q.AcceptReplace {
+				return errors.New("the selected policy replaces local DNS settings; use --accept-cluster-settings only after reviewing the policy")
+			}
+		}
 	} else if err = interactive(c, &q, m, ins.Discovered, create, adopt); err != nil {
 		return err
 	}
@@ -246,15 +393,13 @@ func setup(args []string) error {
 		return err
 	}
 	shown := map[string]bool{}
-	for {
+	deadline := time.Now().Add(27 * time.Minute)
+	for time.Now().Before(deadline) {
 		time.Sleep(700 * time.Millisecond)
-		var s struct {
-			Busy, Done bool
-			Error      string
-			Steps      []server.SetupStep
-		}
+		var s setupStatus
 		if err = c.do("GET", "/setup/status", nil, &s); err != nil {
 			if c2, e := newClient(p); e == nil { // the certificate changes when the node joins its cluster
+				c2.setupCode = code
 				c = c2
 			}
 			continue
@@ -273,15 +418,19 @@ func setup(args []string) error {
 		if s.Error != "" {
 			return errors.New(s.Error)
 		}
-		if s.Done {
+		if s.RecoveryRequired {
+			return errors.New("setup requires recovery; inspect the management service before retrying")
+		}
+		if s.Done && s.VerifiedMember {
 			fmt.Printf("\nSetup finished. Open https://%s:%s\n", m.Primary, c.port())
 			return nil
 		}
 	}
+	return errors.New("setup status timed out; inspect the management interface rather than restarting setup")
 }
 
 func interactive(c *client, q *server.SetupRequest, m server.Inspection, ds []server.Discovered, create, adopt *bool) error {
-	r := bufio.NewReader(os.Stdin)
+	p := &setupPrompter{r: bufio.NewReader(os.Stdin)}
 	fmt.Printf("%s setup on %s (%s)\n\n", brand.Name, m.Distro, m.Arch)
 	for _, w := range append(m.Blockers, m.Warnings...) {
 		fmt.Println("Note:", w)
@@ -297,123 +446,116 @@ func interactive(c *client, q *server.SetupRequest, m server.Inspection, ds []se
 		}
 	}
 	if q.Token == "" && !*create {
-		fmt.Println("\nInstallation options:")
-		fmt.Println("  1. Join an existing cluster and its selected DNS policy")
-		fmt.Println("  2. Create an independent cluster")
-		fmt.Println("  3. Cancel setup")
-		fmt.Println("\nTo join with a separate DNS policy, create an enrollment token")
-		fmt.Println("on the existing cluster: Nodes > Add node > DNS policy.")
-		fmt.Println("Select an existing policy or Adopt as a new policy.")
-		choice := "2"
-		if len(seen) > 0 {
-			choice = "1"
-		}
-		for {
-			switch ask(r, "Installation option", choice) {
+		fmt.Println("\n1. Join an existing management cluster")
+		fmt.Println("2. Create an independent management cluster")
+		fmt.Println("3. Cancel setup")
+		fmt.Println("For separate DNS settings in the same cluster, choose 1, then generate a token for an existing policy or a new policy under Nodes > Add node on that cluster.")
+		for q.Mode == "" && p.err == nil {
+			switch p.ask("Installation option", "") {
 			case "1":
-				q.Token = strings.TrimSpace(ask(r, "Policy-specific enrollment token", ""))
-				if q.Token == "" {
-					fmt.Println("An enrollment token is required. Select another option or enter a token.")
-					continue
-				}
 				q.Mode = "join"
 			case "2":
-				q.Mode, q.Token, q.JoinAddress = "create", "", ""
-				*create = true
+				q.Mode = "create"
 			case "3":
 				return errors.New("cancelled; nothing was changed")
 			default:
-				fmt.Println("Choose 1, 2 or 3.")
-				continue
+				if p.err == nil {
+					fmt.Println("Choose 1, 2 or 3.")
+				}
 			}
-			break
 		}
 	}
-	q.NodeName = ask(r, "Name of this node", m.Hostname)
-	q.Address = ask(r, "Address other nodes use", m.Primary)
+	if p.err != nil {
+		return p.err
+	}
+	q.NodeName = p.ask("Name of this node", m.Hostname)
+	q.Address = p.ask("Address other nodes use", m.Primary)
 	if q.Mode == "create" {
-		q.ClusterName = ask(r, "Cluster name", "Home DNS")
-		q.AdminUser = ask(r, "Administrator name", q.AdminUser)
+		q.ClusterName = p.ask("Cluster name", "Home DNS")
+		q.AdminUser = p.ask("Administrator name", q.AdminUser)
 		if q.AdminPassword == "" {
 			fmt.Print("Administrator password (at least 10 characters): ")
-			q.AdminPassword = hiddenLine(r)
+			q.AdminPassword = p.password()
 		}
 	}
 	if m.AGH.Present && !*adopt {
-		*adopt = yes(r, "AdGuard Home "+m.AGH.Version+" is installed. Keep it and its settings?", true)
+		*adopt = p.yes("AdGuard Home "+m.AGH.Version+" is installed. Keep it and its settings?", true)
 	}
 	if *adopt {
 		q.AGH, q.UseResolver = "adopt", false
-		q.AGHURL = ask(r, "AdGuard Home web address", m.AGH.URL)
-		q.AGHUser = ask(r, "AdGuard Home user", q.AGHUser)
+		q.AGHURL = p.ask("AdGuard Home web address", m.AGH.URL)
+		q.AGHUser = p.ask("AdGuard Home user", q.AGHUser)
 		if q.AGHPassword == "" {
 			fmt.Print("AdGuard Home password: ")
-			q.AGHPassword = hiddenLine(r)
+			q.AGHPassword = p.password()
 		}
 		if q.Mode == "create" && q.Resolver {
-			q.UseResolver = yes(r, "Replace the present upstream servers with the local recursive resolver?", false)
+			q.UseResolver = p.yes("Replace the present upstream servers with the local recursive resolver?", false)
 		}
 	} else if m.StubFix && !q.FixStub {
-		q.FixStub = yes(r, "Port 53 is used by systemd-resolved. Turn off its local listener?", true)
+		q.FixStub = p.yes("Port 53 is used by systemd-resolved. Turn off its local listener?", true)
+	}
+	if p.err != nil {
+		return p.err
 	}
 	if q.Mode == "join" {
-		var p struct {
-			ClusterName string              `json:"clusterName"`
-			PolicyName  string              `json:"policyName"`
-			NewPolicy   bool                `json:"newPolicy"`
-			Nodes       []string            `json:"nodes"`
-			Differences []server.Difference `json:"differences"`
-		}
-		if err := c.do("POST", "/setup/join-preview", q, &p); err != nil {
-			return err
-		}
-		fmt.Printf("\nCluster %q with nodes %s\n", p.ClusterName, strings.Join(p.Nodes, ", "))
-		if p.PolicyName == "" {
-			p.PolicyName = "Default"
-		}
-		fmt.Printf("DNS policy: %s\n", p.PolicyName)
-		if p.NewPolicy {
-			fmt.Println("This node's DNS configuration will seed a new independent policy.")
-		} else {
-			fmt.Println("This node will synchronize with the selected DNS policy.")
-		}
-		fmt.Println("Virtual DNS addresses are configured separately for each policy.")
-		for _, d := range p.Differences {
-			fmt.Printf("\n%s\n  this node: %s\n  cluster:   %s\n", d.Title, short(d.Local), short(d.Cluster))
-		}
-		if len(p.Differences) > 0 {
-			fmt.Println("\nThe cluster values will replace the values on this node. A backup is saved first.")
-		}
-		if !yes(r, "Join this cluster with the displayed DNS policy?", false) {
-			fmt.Println("\nEnrollment declined. No DNS configuration has been changed.")
-			fmt.Println("You can create an independent cluster instead.")
-			if !yes(r, "Create an independent cluster?", false) {
-				return errors.New("cancelled; rerun agcm setup with the correct policy token")
+		for p.err == nil {
+			if q.Token == "" {
+				q.Token = p.ask("Policy-specific enrollment token (or cancel)", "")
 			}
-			q.Mode, q.Token, q.JoinAddress = "create", "", ""
-			q.AcceptReplace = false
-			*create = true
-			q.ClusterName = ask(r, "Cluster name", "Home DNS")
-			q.AdminUser = ask(r, "Administrator name", q.AdminUser)
-			if q.AdminPassword == "" {
-				fmt.Print("Administrator password (at least 10 characters): ")
-				q.AdminPassword = hiddenLine(r)
+			if p.err != nil {
+				return p.err
 			}
-			if *adopt && q.Resolver {
-				q.UseResolver = yes(r, "Replace the present upstream servers with the local recursive resolver?", false)
-			}
-			if !yes(r, "Install this independent cluster now?", false) {
+			if strings.EqualFold(q.Token, "cancel") {
 				return errors.New("cancelled; nothing was changed")
 			}
-			return nil
+			if q.Token == "" {
+				continue
+			}
+			q.JoinAddress = p.ask("Destination cluster address override (optional)", q.JoinAddress)
+			if p.err != nil {
+				return p.err
+			}
+			var review server.SetupJoinReview
+			if err := c.do("POST", "/setup/join-preview", q, &review); err != nil {
+				fmt.Println("Enrollment preview failed:", err)
+			} else {
+				fmt.Printf("\nDestination cluster: %s (%s)\nMembers: %s\nDNS policy: %s (%s)\n", review.ClusterName, review.ClusterID, strings.Join(review.Nodes, ", "), review.PolicyName, review.PolicyID)
+				if review.NewPolicy {
+					fmt.Println("The local DNS configuration will seed a separate policy in this cluster.")
+				} else {
+					fmt.Println("The selected existing policy will be applied to this node.")
+				}
+				for _, d := range review.Differences {
+					fmt.Printf("\n%s\n  this node: %s\n  policy:    %s\n", d.Title, short(d.Local), short(d.Cluster))
+				}
+				if len(review.Differences) > 0 {
+					fmt.Println("The selected policy replaces these values. A backup is saved first.")
+				}
+				if p.yes("Join this exact cluster with this exact DNS policy?", false) {
+					q.JoinReview = review.Review
+					q.AcceptReplace = len(review.Differences) > 0
+					return p.err
+				}
+			}
+			if p.err != nil {
+				return p.err
+			}
+			if !p.yes("Try another policy-specific enrollment token?", true) {
+				return errors.New("cancelled; no independent cluster was created")
+			}
+			q.Token, q.JoinReview, q.JoinAddress = "", "", ""
 		}
-		q.AcceptReplace = true
-		return nil
+		return p.err
 	}
-	if !yes(r, "\nInstall now?", true) {
+	if !p.yes("Create independent cluster "+q.ClusterName+" now? This does not join any other cluster", false) {
+		if p.err != nil {
+			return p.err
+		}
 		return errors.New("cancelled; nothing was changed")
 	}
-	return nil
+	q.ConfirmCreate = true
+	return p.err
 }
 
 func short(b json.RawMessage) string {
@@ -500,6 +642,80 @@ func status(args []string) error {
 		fmt.Printf("\nVirtual address %s held by %s", x.VIP.Address, strings.Join(o, ", "))
 	}
 	fmt.Println()
+	return nil
+}
+
+func migrate(args []string) error {
+	if len(args) != 0 {
+		return errors.New("usage: agcm migrate (interactive)")
+	}
+	if err := needRoot(); err != nil {
+		return err
+	}
+	c, err := newClient(platform.DefaultPaths())
+	if err != nil {
+		return err
+	}
+	p := &setupPrompter{r: bufio.NewReader(os.Stdin)}
+	token := p.ask("Destination policy-specific enrollment token", "")
+	address := p.ask("Destination address override (optional)", "")
+	if p.err != nil {
+		return p.err
+	}
+	in := map[string]string{"token": token, "joinAddress": address}
+	var preview struct {
+		SourceID    string
+		Destination server.SetupJoinReview
+	}
+	if err = c.do("POST", "/migration/preview", in, &preview); err != nil {
+		return err
+	}
+	d := preview.Destination
+	fmt.Printf("Source cluster: %s\nDestination: %s (%s)\nDNS policy: %s (%s)\n", preview.SourceID, d.ClusterName, d.ClusterID, d.PolicyName, d.PolicyID)
+	fmt.Print("Encrypted source backup passphrase: ")
+	pass := p.password()
+	fmt.Print("Repeat backup passphrase: ")
+	again := p.password()
+	if p.err != nil {
+		return p.err
+	}
+	if pass != again || len(pass) < 10 {
+		return errors.New("backup passphrases must match and contain at least 10 characters")
+	}
+	if p.ask("Type the source cluster ID to retire its management identity", "") != preview.SourceID || p.err != nil {
+		return errors.New("migration cancelled")
+	}
+	in["sourceId"], in["review"], in["passphrase"] = preview.SourceID, d.Review, pass
+	var result struct{ Backup, Next string }
+	if err = c.do("POST", "/migration/prepare", in, &result); err != nil {
+		return err
+	}
+	fmt.Println("Verified backup:", result.Backup)
+	fmt.Println(result.Next)
+	return nil
+}
+
+func policies(args []string) error {
+	if len(args) != 0 {
+		return errors.New("usage: agcm policies")
+	}
+	c, err := newClient(platform.DefaultPaths())
+	if err != nil {
+		return err
+	}
+	var result struct {
+		Ready    bool
+		Policies []struct{ ID, Name string }
+	}
+	if err = c.do("GET", "/policies", nil, &result); err != nil {
+		return err
+	}
+	for _, p := range result.Policies {
+		fmt.Printf("%s\t%s\n", p.ID, p.Name)
+	}
+	if !result.Ready {
+		fmt.Fprintln(os.Stderr, "Upgrade all cluster members before using additional policies.")
+	}
 	return nil
 }
 

@@ -37,7 +37,8 @@ for f in ('$N.exe','LICENSE.txt'):
 done
 cp build/sbom.cdx.json "$OUT/$N-$VERSION.cdx.json"; cp install.sh THIRD_PARTY_NOTICES.md "$OUT/"
 git archive --format=tar.gz --prefix=$N-$VERSION/ -o "$OUT/$N-$VERSION-source.tar.gz" HEAD
-[ ! -f docs/releases/v$VERSION.md ] || cp docs/releases/v$VERSION.md "$OUT/RELEASE_NOTES.md"
+[[ -s "docs/releases/v$VERSION.md" ]] || { echo "Missing release notes for v$VERSION" >&2; exit 1; }
+cp "docs/releases/v$VERSION.md" "$OUT/RELEASE_NOTES.md"
 (cd "$OUT" && sha256sum $(ls | grep -v SHA256SUMS) > SHA256SUMS)
 [ -z "${SIGNING_KEY:-}" ] || openssl pkeyutl -sign -rawin -inkey "$SIGNING_KEY" -in "$OUT/SHA256SUMS" | base64 -w0 > "$OUT/SHA256SUMS.sig"
 ls -la "$OUT"

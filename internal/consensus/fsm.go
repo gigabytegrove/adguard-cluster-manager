@@ -194,11 +194,15 @@ type (
 		Sections map[string]json.RawMessage `json:"sections"`
 	}
 	Enroll struct {
-		Seed            map[string]json.RawMessage `json:"seed,omitempty"`
-		PreviewRevision uint64                     `json:"previewRevision,omitempty"`
-		TokenID         string                     `json:"tokenId"`
-		Hash            string                     `json:"tokenHash"`
-		Node            model.Node                 `json:"node"`
+		Seed               map[string]json.RawMessage `json:"seed,omitempty"`
+		PreviewRevision    uint64                     `json:"previewRevision,omitempty"`
+		ExpectedPolicyID   string                     `json:"expectedPolicyId,omitempty"`
+		ExpectedPolicyName string                     `json:"expectedPolicyName,omitempty"`
+		ExpectedNewPolicy  bool                       `json:"expectedNewPolicy,omitempty"`
+		ExpectedClusterID  string                     `json:"expectedClusterId,omitempty"`
+		TokenID            string                     `json:"tokenId"`
+		Hash               string                     `json:"tokenHash"`
+		Node               model.Node                 `json:"node"`
 	}
 	NodePatch struct {
 		ID             string     `json:"id"`
@@ -321,6 +325,17 @@ func apply(s *model.State, c Command) (any, error) {
 		if (s.PolicyMode || len(s.Policies) > 0 || model.PolicyID(t.PolicyID) != model.DefaultPolicyID) && !model.SupportsPolicies(p.Node.Version) {
 			return nil, errors.New("update the joining node before enrolling in a policy-enabled cluster")
 		}
+		if p.ExpectedClusterID != "" {
+			name := t.NewPolicyName
+			if name == "" {
+				if pol := s.Policy(t.PolicyID); pol != nil {
+					name = pol.Name
+				}
+			}
+			if s.Cluster.ID != p.ExpectedClusterID || model.PolicyID(t.PolicyID) != p.ExpectedPolicyID || name != p.ExpectedPolicyName || (t.NewPolicyName != "") != p.ExpectedNewPolicy {
+				return nil, errors.New("the reviewed enrollment destination changed")
+			}
+		}
 		if t.NewPolicyName != "" {
 			if !s.PoliciesReady() || s.Policy(t.PolicyID) != nil || len(p.Seed) == 0 {
 				return nil, ErrConflict
@@ -338,7 +353,7 @@ func apply(s *model.State, c Command) (any, error) {
 			if pol == nil {
 				return nil, ErrNotFound
 			}
-			if s.PolicyMode && p.PreviewRevision != pol.Revision {
+			if (s.PolicyMode || p.ExpectedClusterID != "") && p.PreviewRevision != pol.Revision {
 				return nil, ErrConflict
 			}
 		}

@@ -69,7 +69,7 @@ Use the terminal (`sudo agcm setup`) or the page at `https://<machine>:8443`; th
 4. installs Keepalived on Linux;
 5. creates or joins the cluster, applies the configuration and tests DNS.
 
-If a step fails, its changes are undone and you see the reason. The log is `setup.log` in `/var/log/adguard-cluster-manager` or `%ProgramData%\AdGuardClusterManager\logs`.
+Before cluster identity is committed, setup attempts to undo reversible changes. Once membership may have committed, credentials and a recovery journal are retained; an error is not a successful installation. Do not delete cluster credentials or retry as an independent cluster. The log is `setup.log` in `/var/log/adguard-cluster-manager` or `%ProgramData%\AdGuardClusterManager\logs`.
 
 On Ubuntu, `systemd-resolved` occupies port 53. Setup asks before it turns off that local listener, in the way AdGuard Home documents, and restores it if setup fails.
 
@@ -91,3 +91,17 @@ sudo agcm setup --unattended --join-file token --free-port-53      # on the next
 For the first node choose to create a cluster. For additional nodes generate a one-time token on **Nodes → Add node** within the existing cluster and select join during setup. Install the same stable release on every node.
 
 Add [virtual addresses](CLUSTER.md#virtual-addresses) if your nodes run Linux. Verify unique ownership, DNS over UDP and TCP, and failover before handing the service addresses out through DHCP. Do not add another provider's DNS server as a "backup": devices use it at any time, not only when yours fail, and then nothing is filtered.
+
+## Staged cluster migration
+
+Upgrade every member of both the source and destination clusters to v1.1.8 or later before enrollment. Create a separate policy-specific token on the **destination** for each node. Select an existing policy, or use **Adopt as a new policy** on the first node whose configuration should seed that policy. On the destination CLI, use `agcm policies` followed by `agcm token --policy POLICY_ID` or `agcm token --new-policy KidSafe`. Enrollment tokens do not authorize changing their assigned policy.
+
+A multi-node source cluster is migrated one node at a time. Back up its configuration before removing any members. Move clients off any source VIPs that will be retired, verify DNS on fixed addresses, and remove the old VIPs and managed service networks. Remove a non-leader member from the source Nodes page, verify that it no longer belongs to the source, then run setup on it using **Keep the AdGuard Home that is already here** and the destination token. Verify its destination membership, policy and DNS before moving another node. Do not remove both voting members together.
+
+On the last source voting member, choose **Nodes → Migrate cluster**, or run `sudo agcm migrate`. This requires a healthy one-member source and no remaining VIPs or managed service networks. The destination token and exact policy are reviewed first. Enter an encrypted backup passphrase and confirm the source cluster ID. The operation writes a verified encrypted backup and retains a protected original identity, state and Raft archive before retiring the source. It does not uninstall DNS.
+
+Once the source is retired, reopen setup and paste the same reviewed destination token. Choose adoption. Independent creation and joining another destination are blocked by the saved migration target. Confirm the destination policy and any replacement settings. Configure new policy-scoped addresses on the destination only after membership and DNS health are verified.
+
+If setup reports recovery, preserve the journal and identity. Use `agcm setup-state` to distinguish a complete member from incomplete enrollment. For a verified member whose policy and DNS become healthy, run `agcm setup-recover` or select **Verify enrollment** on Nodes. If membership did not commit or the destination consumed a token without returning credentials, investigate the destination before resetting anything. Automatic rollback across two independently committed clusters is not supported; the protected original archive is for deliberate offline recovery only, never restore it alongside active destination membership.
+
+The encrypted backup and protected migration-original directory contain sensitive data. Store them securely. A destination policy created from an adopted node retains its source resolver policy when migrating the last source member.

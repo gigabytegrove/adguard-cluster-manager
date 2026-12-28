@@ -208,5 +208,31 @@ else
   esac
 fi
 say "$($N version | head -1) is installed"
-if [ "$SETUP" = 0 ] || [ -s /etc/$N/ca.pem ]; then exit 0; fi
-if [ -n "$ARGS" ]; then eval "$N setup $ARGS"; elif [ -r /dev/tty ] && [ -t 1 ]; then $N setup < /dev/tty; else say "Next: sudo agcm setup"; fi
+if [ "$SETUP" = 0 ]; then exit 0; fi
+# Membership must be verified by the running manager, not inferred from a CA file.
+STATE=""
+I=0
+while [ "$I" -lt 30 ]; do
+  STATE=$("$N" setup-state 2>/dev/null) || STATE=""
+  case "$STATE" in needed|member|busy) break ;; esac
+  I=$((I+1))
+  sleep 1
+done
+case "$STATE" in
+  member) say "Existing cluster membership verified; setup not repeated."; [ -z "$ARGS" ] || die "setup arguments cannot be applied to an enrolled node"; exit 0 ;;
+  busy) say "Setup is already running; check the management interface."; exit 0 ;;
+  recovery) die "Incomplete cluster identity detected. Preserve its files and check agcm setup-state; do not create another cluster." ;;
+  needed) ;;
+  *) die "Could not verify setup status. Check systemctl status $N." ;;
+esac
+if [ -n "$ARGS" ]; then
+  # Only explicit unattended setup may run without a controlling terminal.
+  if [ -t 0 ]; then eval "$N setup $ARGS"
+  elif ( : </dev/tty ) 2>/dev/null; then eval "$N setup $ARGS" </dev/tty
+  else eval "$N setup $ARGS" </dev/null
+  fi
+elif ( : </dev/tty ) 2>/dev/null; then
+  "$N" setup </dev/tty
+else
+  say "Package installed. Setup has not run. Next: sudo agcm setup"
+fi

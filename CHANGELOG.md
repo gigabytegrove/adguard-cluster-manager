@@ -1,3 +1,22 @@
+# AGCM v1.1.8
+
+## Installation and enrollment
+
+- Require explicit independent-cluster creation; declining enrollment retries or cancels.
+- Bind reviewed cluster ID, DNS policy ID, configuration revision and differences to enrollment.
+- Reject changed destinations and verify replicated membership and certificate identity.
+- Preserve incomplete enrollment identity instead of automatically creating a new cluster.
+- Provide setup state and verified enrollment recovery in the CLI and web interface.
+
+## Migration
+
+- Select destination policy on the destination cluster and verify it before source retirement.
+- Stage retirement of the last source voting member with encrypted backup and protected original cluster files.
+- Preserve AdGuard Home and prevent independent creation or another destination during staged migration.
+- Require removal of source service networks and virtual addresses before final retirement.
+
+---
+
 # AGCM v1.1.7
 
 ## Dashboard and setup
