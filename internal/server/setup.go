@@ -29,6 +29,7 @@ import (
 	"github.com/gigabytegrove/adguard-cluster-manager/internal/platform"
 	"github.com/gigabytegrove/adguard-cluster-manager/internal/resolver"
 	"github.com/gigabytegrove/adguard-cluster-manager/internal/secret"
+	"github.com/gigabytegrove/adguard-cluster-manager/internal/syncguard"
 	"github.com/gigabytegrove/adguard-cluster-manager/internal/vip"
 )
 
@@ -160,6 +161,9 @@ type Inspection struct {
 func (a *App) inspect(ctx context.Context) Inspection {
 	i := Inspection{OS: runtime.GOOS, Distro: platform.OSRelease().Name, Arch: platform.Arch(), Hostname: a.Cfg.NodeName, Privileged: platform.Privileged(), Services: platform.HasServices(),
 		Memory: totalMem(), Addresses: platform.Addresses(), Primary: platform.PrimaryIP(), AGH: agh.Detect(ctx), Warnings: []string{}, Blockers: []string{}}
+	if err := syncguard.Check(ctx); err != nil {
+		i.Blockers = append(i.Blockers, err.Error())
+	}
 	i.DiskFree = freeDisk(a.Paths.Data)
 	if busy, by := platform.PortBusy("0.0.0.0", 53); busy {
 		if by == "" {

@@ -58,6 +58,31 @@ Function .onInit
 FunctionEnd
 
 Section "Install"
+  ; Check for competing synchronization software before modifying services.
+  ReadEnvStr $0 "ProgramData"
+  ${If} $0 == ""
+    SetErrorLevel 4
+    MessageBox MB_ICONSTOP "Unable to locate ProgramData. Installation cannot safely continue." /SD IDOK
+    Abort
+  ${EndIf}
+  IfFileExists "$0\AdGuardClusterManager\config\ca.pem" sync_guard_complete
+
+  DetailPrint "Checking for conflicting AdGuard synchronization software"
+  InitPluginsDir
+  SetOutPath "$PLUGINSDIR"
+  File "/oname=sync-preflight.ps1" "..\internal\syncguard\preflight.ps1"
+
+  nsExec::ExecToLog '"$SYSDIR\WindowsPowerShell\v1.0\powershell.exe" -NoLogo -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "$PLUGINSDIR\sync-preflight.ps1"'
+  Pop $0
+  Delete "$PLUGINSDIR\sync-preflight.ps1"
+
+  ${If} $0 != 0
+    SetErrorLevel 4
+    MessageBox MB_ICONSTOP "Installation blocked. Disable and remove conflicting AdGuard synchronization software, or resolve the inspection failure shown in the installation details, then retry." /SD IDOK
+    Abort
+  ${EndIf}
+
+  sync_guard_complete:
   SetOutPath "$INSTDIR"
   DetailPrint "Stopping the service, if it is running"
   nsExec::ExecToLog 'sc.exe stop adguard-cluster-manager'

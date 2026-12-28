@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"github.com/gigabytegrove/adguard-cluster-manager/internal/syncguard"
 	"net"
 	"net/netip"
 	"os"
@@ -255,6 +256,10 @@ func (a *App) useAGH(f agh.Found, user, pass string, ours bool) error {
 }
 
 func (a *App) adoptAGH(ctx context.Context, q SetupRequest, in Inspection, note func(string)) error {
+	if err := syncguard.Check(ctx); err != nil {
+		return err
+	}
+
 	f := in.AGH
 	if q.AGHDir != "" {
 		var err error

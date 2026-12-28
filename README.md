@@ -4,7 +4,7 @@
 
 <h1 align="center">AdGuard Cluster Manager</h1>
 
-[Service networks, VLANs, Docker installation and qualification status for 1.0.6](docs/SERVICE-NETWORKS.md)
+[Service networks, VLANs, Docker installation and qualification](docs/SERVICE-NETWORKS.md)
 
 <p align="center"><strong>One DNS cluster. Independent DNS policies. Floating addresses.</strong><br>
 Manage independent AdGuard Home servers as one high-availability DNS service, without a centralized runtime dependency.</p>
@@ -37,6 +37,32 @@ Install the [latest published stable release](https://github.com/gigabytegrove/a
 **You do not need Docker, Git, a compiler, a separate database server or a cloud account to install or run this software.** The native installer downloads the appropriate prebuilt package, verifies its SHA-256 checksum, and starts setup. Setup downloads AdGuard Home and installs supported operating-system services as needed.
 
 ## Quick start
+
+### Migrating from another synchronization tool
+
+Before installing AGCM or adopting an existing AdGuard Home instance,
+disable and remove any other AdGuard synchronization deployment, including
+`adguardhome-sync` and `adguard-sync`.
+
+Stopped synchronization containers and disabled synchronization services
+must also be removed. Do not remove AdGuard Home itself or its configuration.
+
+AGCM must be the sole configuration synchronization authority.
+Linux and Windows installation and setup check for known local synchronization
+deployments and block when a conflict is detected.
+
+Synchronization services running on another host, inside an inaccessible
+container runtime, or under an unrecognized name may not be detectable.
+Administrators must remove those deployments before migration as well.
+
+For container deployments, perform the synchronization inventory on the
+Docker or Podman host before creating the AGCM container. Container
+isolation prevents AGCM from inspecting every host service and sibling
+container. AGCM does not require mounting the Docker socket or granting
+additional host privileges for synchronization detection.
+
+
+
 
 ### Linux
 
@@ -91,7 +117,7 @@ Confirm each address has exactly one owner and answers DNS over UDP and TCP. Tes
 
 | Capability | Description |
 | --- | --- |
-| DNS policies (1.1.0 candidate) | Independently synchronize supported filtering settings, rules, clients, DNS records and resolver settings for each group of nodes. Virtual addresses fail over only within their assigned policy. |
+| DNS policies | Independently synchronize supported filtering settings, rules, clients, DNS records and resolver settings for each group of nodes. Virtual addresses fail over only within their assigned policy. |
 | Distributed control plane | Raft voting and replicated configuration; there is no permanent primary management server. |
 | Floating DNS addresses | Linux Keepalived/VRRP exposes stable DNS service addresses that can move between healthy nodes. |
 | Independent DNS service | Each node runs AdGuard Home and can continue using its last applied configuration if the manager is unavailable. |

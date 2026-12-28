@@ -1,5 +1,31 @@
 # Installation
 
+### Migrating from another synchronization tool
+
+Before installing AGCM or adopting an existing AdGuard Home instance,
+disable and remove any other AdGuard synchronization deployment, including
+`adguardhome-sync` and `adguard-sync`.
+
+Stopped synchronization containers and disabled synchronization services
+must also be removed. Do not remove AdGuard Home itself or its configuration.
+
+AGCM must be the sole configuration synchronization authority.
+Linux and Windows installation and setup check for known local synchronization
+deployments and block when a conflict is detected.
+
+Synchronization services running on another host, inside an inaccessible
+container runtime, or under an unrecognized name may not be detectable.
+Administrators must remove those deployments before migration as well.
+
+For container deployments, perform the synchronization inventory on the
+Docker or Podman host before creating the AGCM container. Container
+isolation prevents AGCM from inspecting every host service and sibling
+container. AGCM does not require mounting the Docker socket or granting
+additional host privileges for synchronization detection.
+
+
+
+
 ## Before you start
 
 - Use at least two machines, and three if configuration changes should survive a failure. One machine works too.

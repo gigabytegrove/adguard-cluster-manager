@@ -39,6 +39,7 @@ contents:
     dst: /usr/share/doc/adguard-cluster-manager/THIRD_PARTY_NOTICES.md
     file_info: {mode: 0644}
 scripts:
+  preinstall: packaging/scripts/preinstall.sh
   postinstall: packaging/scripts/postinstall.sh
   preremove: packaging/scripts/preremove.sh
   postremove: packaging/scripts/postremove.sh

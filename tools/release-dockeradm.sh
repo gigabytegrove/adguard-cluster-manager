@@ -88,7 +88,7 @@ docker save "$IMAGE" | gzip -n > "$OUT/native/adguard-cluster-manager-$VERSION-d
   find . -maxdepth 1 -type f ! -name SHA256SUMS -printf '%f\n' | LC_ALL=C sort | xargs -r sha256sum > SHA256SUMS
   sha256sum -c SHA256SUMS
 )
-# Publish a candidate without automatically promoting it.
+# Publish a draft, verify its assets, then publish the qualified stable release.
 git -C "$SOURCE" tag "$TAG" "$REVISION"
 git -C "$SOURCE" push origin "refs/tags/$TAG"
 [[ "$(git ls-remote --tags origin "refs/tags/$TAG" | cut -f1)" == "$REVISION" ]]
@@ -98,10 +98,11 @@ gh release create "$TAG" -R "$REPO" --draft --verify-tag --title "$TAG" \
 gh release download "$TAG" -R "$REPO" --dir "$OUT/verified"
 cmp "$OUT/native/SHA256SUMS" "$OUT/verified/SHA256SUMS"
 (cd "$OUT/verified" && sha256sum -c SHA256SUMS)
-gh release edit "$TAG" -R "$REPO" --draft=false --prerelease=true --latest=false
+gh release edit "$TAG" -R "$REPO" --draft=false --prerelease=false --latest
 gh release view "$TAG" -R "$REPO" --json tagName,isDraft,isPrerelease,url
-[[ "$(gh release view "$TAG" -R "$REPO" --json isPrerelease --jq .isPrerelease)" == "true" ]]
-echo "SUCCESS: $TAG is published as a qualified prerelease; stable promotion remains pending."
+[[ "$(gh release view "$TAG" -R "$REPO" --json isPrerelease --jq .isPrerelease)" == "false" ]]
+[[ "$(gh api "repos/$REPO/releases/latest" --jq .tag_name)" == "$TAG" ]]
+echo "SUCCESS: $TAG is published as a qualified stable release."
 echo "Revision: $REVISION"
 echo "Artifacts: $OUT/native"
 echo "Log: $LOG"

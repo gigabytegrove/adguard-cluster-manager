@@ -1,5 +1,14 @@
 # Changelog
 
+## 1.1.2
+
+- Block known competing AdGuard synchronization deployments during native installation and adoption.
+- Add Linux package and Windows installer preflight protection.
+- Preserve enrolled-node upgrade compatibility.
+- Add synchronization detection regression tests.
+- Improve migration documentation and private security reporting.
+- Publish qualified releases as stable by default.
+
 ## 1.1.1
 
 - Fix established UDP and TCP DNS replies on managed VLANs.
