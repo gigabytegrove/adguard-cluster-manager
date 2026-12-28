@@ -112,7 +112,7 @@ func (a *App) clusterUpdateInventory(ctx context.Context, refresh bool) []Reply[
 
 	go func() {
 		defer wg.Done()
-		targets = discoverInventoryTargets(ctx)
+		targets = a.releaseTargets.get(ctx, refresh, discoverInventoryTargets)
 	}()
 
 	go func() {

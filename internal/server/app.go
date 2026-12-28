@@ -39,36 +39,37 @@ type App struct {
 	DB    *store.DB
 	Log   *slog.Logger
 
-	key        []byte // protects secrets that belong to this machine
-	ckey       []byte // protects secrets inside the replicated state
-	mux        *consensus.Mux
-	cl         atomic.Pointer[consensus.Cluster]
-	clMu       sync.Mutex
-	clStop     context.CancelFunc
-	vip        vip.Backend
-	res        *resolver.Manager
-	hub        *hub
-	rec        *reconciler
-	det        *security.Detector
-	rpcc       *http.Client
-	methods    map[string]rpcFn
-	peers      peerTable
-	live       atomic.Pointer[Live]
-	uiSeen     atomic.Int64
-	setup      *setupState
-	ctx        context.Context
-	cancel     context.CancelFunc
-	applied    applyQueue
-	revSeen    sync.Map // policy and revision → time received
-	cert       atomic.Pointer[tls.Certificate]
-	http       *http.Server
-	limiter    *limiter
-	notifier   *notifier
-	discovered discoveryTable
-	updates    updateInfo
-	planBusy   atomic.Bool
-	bak        sync.Mutex
-	joining    sync.Mutex
+	key            []byte // protects secrets that belong to this machine
+	ckey           []byte // protects secrets inside the replicated state
+	mux            *consensus.Mux
+	cl             atomic.Pointer[consensus.Cluster]
+	clMu           sync.Mutex
+	clStop         context.CancelFunc
+	vip            vip.Backend
+	res            *resolver.Manager
+	hub            *hub
+	rec            *reconciler
+	det            *security.Detector
+	rpcc           *http.Client
+	methods        map[string]rpcFn
+	peers          peerTable
+	live           atomic.Pointer[Live]
+	uiSeen         atomic.Int64
+	setup          *setupState
+	ctx            context.Context
+	cancel         context.CancelFunc
+	applied        applyQueue
+	revSeen        sync.Map // policy and revision → time received
+	cert           atomic.Pointer[tls.Certificate]
+	http           *http.Server
+	limiter        *limiter
+	notifier       *notifier
+	discovered     discoveryTable
+	updates        updateInfo
+	releaseTargets releaseTargetCache
+	planBusy       atomic.Bool
+	bak            sync.Mutex
+	joining        sync.Mutex
 }
 
 func New(p platform.Paths, log *slog.Logger) (*App, error) {

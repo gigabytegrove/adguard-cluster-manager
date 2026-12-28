@@ -112,6 +112,7 @@ export function Updates() {
   return <Page title="Updates" about="Manage software releases and rolling node maintenance." actions={<Button disabled={!connected || running || refreshing} busy={act.busy || refreshing} onClick={() => void act.run(async () => { await api('GET', '/updates?refresh=1'); await q.reload() }, 'Checked the official sources')}>Check for updates</Button>}>
     <Problem text={act.error} />
     {(!connected || q.error || missingPlan) && <Notice t="warn" title="Waiting for current update status">The last known update information is retained. AGCM will recover the current status automatically when management connectivity returns.</Notice>}
+    {connected && incomplete && !running && !refreshing && <Notice t="warn" title="Waiting for complete update inventory">Installation is disabled until the required installed versions and release sources are available. AGCM will check again automatically.</Notice>}
     {connected && refreshing && <Notice t="off" title="Refreshing installed versions">Checking the official release sources and current node versions.</Notice>}
     <Data q={q} skeleton="updates">{d => {
       const nodes: UpdateNode[] = d.nodes ?? []
@@ -121,7 +122,7 @@ export function Updates() {
       const keys = selectedUpdates(options, sel)
       const hasMajor = options.some(c => keys.includes(c.key) && c.major)
       const unavailable = nodes.filter(n => !n.ok)
-      const canStart = admin && connected && !run && !refreshing && !refreshNeeded && !missingPlan && !q.error && !unavailable.length && nodes.length > 0 && keys.length > 0 && (!hasMajor || major)
+      const canStart = admin && connected && !run && !refreshing && !refreshNeeded && !missingPlan && !q.error && !incomplete && !unavailable.length && nodes.length > 0 && keys.length > 0 && (!hasMajor || major)
       const pending = targets.length > 0
       const stop = run && connected && !missingPlan && !q.error && admin && !p.steps.some((s: Any) => s.status === 'running' && onDemand(s.component)) ? () => confirmThen({ title: 'Stop the rolling update?', body: 'The step that is running finishes. Remaining steps are not started.', action: 'Stop update', run: async () => { await api('POST', '/updates/cancel', {}); await q.reload() } }) : undefined
       const start = () => confirmThen({ title: 'Start the rolling update?', body: `${keys.map(k => comp[k] ?? k).join(', ')} on every node that needs it, one node at a time.`, action: 'Start update', run: async () => { await api('POST', '/updates/plan', { components: keys, allowMajor: major }); setSel(null); setMajor(false); navigate('overview'); toast('The update has started'); await q.reload() } })
@@ -130,8 +131,8 @@ export function Updates() {
           <div class="flex flex-wrap gap-4 items-start justify-between">
             <div class="flex gap-4 items-start min-w-0">
               <span class={'grid place-items-center rounded-lg size-12 shrink-0 ' + (run || pending ? 'bg-accent text-accentink' : 'bg-sunken text-dim')}><Glyph n="/updates" size={26}/></span>
-              <div class="min-w-0" role="status"><h2 class="!text-xl">{run ? 'Updating your cluster' : pending ? 'Updates available' : external.length ? 'External updates available' : incomplete || q.error ? 'Update status incomplete' : 'Your cluster is up to date'}</h2>
-                <p class="text-dim mt-1">{run ? 'Nodes are updated and verified one at a time.' : pending ? `${plural(targets.length, 'component update')} available across ${plural(affected, 'node')}.` : external.length ? 'Some updates must be installed through their container or package manager.' : incomplete || q.error ? 'Not all installed versions or release sources could be checked.' : 'No new software versions were reported.'}</p>
+              <div class="min-w-0" role="status"><h2 class="!text-xl">{run ? 'Updating your cluster' : incomplete || q.error ? 'Update status incomplete' : pending ? 'Updates available' : external.length ? 'External updates available' : 'Your cluster is up to date'}</h2>
+                <p class="text-dim mt-1">{run ? 'Nodes are updated and verified one at a time.' : incomplete || q.error ? 'Waiting for a complete inventory from all nodes.' : pending ? `${plural(targets.length, 'component update')} available across ${plural(affected, 'node')}.` : external.length ? 'Some updates must be installed through their container or package manager.' : incomplete || q.error ? 'Not all installed versions or release sources could be checked.' : 'No new software versions were reported.'}</p>
               </div>
             </div>
             {tab !== 'overview' && (run || pending) && <Button kind="primary" onClick={() => navigate('overview')}>{run ? 'View progress' : 'Review updates'}</Button>}

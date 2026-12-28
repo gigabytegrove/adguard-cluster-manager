@@ -22,7 +22,7 @@ export function summarizeUpdates(nodes: UpdateNode[]) {
   for (const node of nodes) {
     if (!node.ok || !node.data?.length) { incomplete = true; continue }
     for (const c of node.data) {
-      if (!onDemand(c.key) && (!c.available || !c.installed)) incomplete = true
+      if (c.supported && !onDemand(c.key) && (!c.available || !c.installed)) incomplete = true
       if (c.update && !onDemand(c.key)) {
         const list = c.supported ? targets : external
         const id = JSON.stringify([c.key, c.available])
