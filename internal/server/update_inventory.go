@@ -3,6 +3,7 @@ package server
 import (
 	"context"
 	"fmt"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -154,4 +155,120 @@ func (a *App) clusterUpdateInventory(ctx context.Context, refresh bool) []Reply[
 	}
 
 	return replies
+}
+
+// validateUpdateInventory rejects partial or ambiguous cluster inventories.
+// No plan is persisted and no node enters maintenance when this fails.
+func validateUpdateInventory(
+	replies []Reply[[]Component],
+	expected []string,
+	keys []string,
+	allowMajor bool,
+) error {
+	if len(expected) == 0 {
+		return fmt.Errorf("the cluster has no registered nodes")
+	}
+	if len(keys) == 0 {
+		return fmt.Errorf("select at least one update component")
+	}
+
+	valid := []string{"manager", "adguard", "unbound", "keepalived", "os", "reboot"}
+	for _, key := range keys {
+		if !slices.Contains(valid, key) {
+			return fmt.Errorf("unknown update component %q", key)
+		}
+	}
+
+	seen := make(map[string]bool, len(expected))
+	targets := make(map[string]string)
+
+	for _, reply := range replies {
+		if !slices.Contains(expected, reply.Node) {
+			return fmt.Errorf("cluster membership changed; check for updates again")
+		}
+		if seen[reply.Node] {
+			return fmt.Errorf("%s returned duplicate inventory", reply.Name)
+		}
+		seen[reply.Node] = true
+
+		if !reply.OK {
+			return fmt.Errorf("%s: update inventory unavailable: %s",
+				reply.Name, reply.Error)
+		}
+
+		for _, key := range keys {
+			count := 0
+			var component Component
+			for _, c := range reply.Data {
+				if c.Key == key {
+					count++
+					component = c
+				}
+			}
+
+			if count > 1 {
+				return fmt.Errorf("%s: duplicate %s inventory", reply.Name, key)
+			}
+
+			if count == 0 {
+				if key == "manager" || isOSAction(key) {
+					return fmt.Errorf("%s: missing %s inventory; check again",
+						reply.Name, key)
+				}
+				// Optional components need not exist on every node.
+				continue
+			}
+
+			if !component.Supported {
+				if key == "manager" || isOSAction(key) {
+					return fmt.Errorf("%s: %s cannot be updated here",
+						reply.Name, key)
+				}
+				continue
+			}
+
+			if isOSAction(key) {
+				continue
+			}
+
+			if strings.TrimSpace(component.Installed) == "" ||
+				strings.TrimSpace(component.Available) == "" {
+				return fmt.Errorf(
+					"%s: incomplete %s version inventory; check for updates again",
+					reply.Name, key,
+				)
+			}
+
+			if key == "manager" || key == "adguard" {
+				if target, exists := targets[key]; exists &&
+					target != component.Available {
+					return fmt.Errorf(
+						"inconsistent %s release targets; check for updates again",
+						key,
+					)
+				}
+				targets[key] = component.Available
+
+				wantUpdate := !agh.AtLeast(component.Installed, component.Available)
+				if component.Update != wantUpdate {
+					return fmt.Errorf("%s: inconsistent %s eligibility",
+						reply.Name, key)
+				}
+			}
+
+			if component.Update && component.Major && !allowMajor {
+				return fmt.Errorf(
+					"%s: %s requires explicit major-upgrade approval",
+					reply.Name, key,
+				)
+			}
+		}
+	}
+
+	for _, id := range expected {
+		if !seen[id] {
+			return fmt.Errorf("node %s did not return inventory; check again", id)
+		}
+	}
+	return nil
 }

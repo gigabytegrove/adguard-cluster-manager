@@ -441,6 +441,9 @@ func (a *App) planUpdates(ctx context.Context, by string, keys []string, allowMa
 	}
 	p := &model.UpdatePlan{ID: secret.ID("plan"), CreatedAt: time.Now().UTC(), CreatedBy: by, Status: "running", Steps: []model.UpdateStep{}}
 	rs := a.clusterUpdateInventory(ctx, true)
+	if err := validateUpdateInventory(rs, a.nodeIDs(), keys, allowMajor); err != nil {
+		return nil, err
+	}
 	leader := ""
 	if c := a.C(); c != nil {
 		leader = c.Leader()
@@ -552,6 +555,18 @@ func (a *App) resumePlan() {
 			if save() != nil {
 				return
 			}
+		}
+		if err := a.verifyCompletedManagerSteps(p); err != nil {
+			if errors.Is(err, errHandedOver) || ctx.Err() != nil ||
+				a.C() == nil || !a.C().IsLeader() {
+				return
+			}
+			p.Status, p.Error = "failed", err.Error()
+			if save() == nil {
+				a.event("update.failed", "update", "error",
+					"Final update verification failed", p.Error, p.ID)
+			}
+			return
 		}
 		p.Status = "done"
 		if save() == nil {
@@ -739,4 +754,41 @@ func (a *App) endMaintenance(ctx context.Context, id string) {
 		off, why := false, ""
 		_, _ = a.propose(ctx, "node.patch", system, consensus.NodePatch{ID: id, Maintenance: &off, MaintenanceWhy: &why})
 	}
+}
+
+// verifyCompletedManagerSteps checks the running versions once more before
+// declaring the replicated rolling plan successful.
+func (a *App) verifyCompletedManagerSteps(p *model.UpdatePlan) error {
+	for _, step := range p.Steps {
+		if step.Component != "manager" || step.Status != "done" {
+			continue
+		}
+		deadline := time.Now().Add(30 * time.Second)
+		verified := false
+		for time.Now().Before(deadline) {
+			if err := a.ctx.Err(); err != nil {
+				return err
+			}
+			if a.C() == nil || !a.C().IsLeader() {
+				return errHandedOver
+			}
+			if peer, ok := a.peerState(step.Node); ok &&
+				peer.Live.Version == step.To {
+				verified = true
+				break
+			}
+			select {
+			case <-a.ctx.Done():
+				return a.ctx.Err()
+			case <-time.After(time.Second):
+			}
+		}
+		if !verified {
+			return fmt.Errorf(
+				"%s: could not confirm running manager version %s after the rolling update",
+				a.nodeName(step.Node), step.To,
+			)
+		}
+	}
+	return nil
 }
