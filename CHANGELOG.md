@@ -1,3 +1,16 @@
+# AGCM v1.1.5
+
+## Rolling-update recovery qualification
+
+This maintenance release provides a version increment to validate
+the management connection recovery and rolling-update monitoring
+introduced in v1.1.4.
+
+No application logic, interface, configuration schema, dependencies,
+DNS behavior or cluster safety mechanisms have changed.
+
+---
+
 # AGCM v1.1.4
 
 ## Management connection recovery
