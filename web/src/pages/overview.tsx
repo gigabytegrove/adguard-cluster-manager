@@ -78,6 +78,14 @@ export function Overview() {
       {dnsBad.map((n: Any) => <Notice key={n.id} t="bad" title={`DNS is not answering on ${n.name}`}>{n.live.agh.dnsError}. <Link to={'/nodes/' + n.id}>Open {n.name}</Link></Notice>)}
       {d.plan?.status === 'running' && <Notice t="wait" title="A rolling update is running"><Link to="/updates">Follow its progress</Link></Notice>}
       {d.pending > 0 && <Notice t="warn" title={`${plural(d.pending, 'change')} made directly in AdGuard Home ${d.pending > 1 ? 'are' : 'is'} waiting for review`} actions={<Link to="/sync?tab=review" class="btn btn-sm">Review now</Link>} />}
+      <div class="grid grid-cols-2 xl:grid-cols-4 gap-3 sm:gap-4 mb-6">
+        <Stat icon="/queries" label="DNS requests" value={num(t.queries)} sub={period} data={series('dns_queries')} color="var(--chart)" to="/queries" />
+        <Stat icon="block" label="Blocked" value={num(t.blocked)} sub={`${pct(t.blocked, t.queries)} of all requests`} data={series('blocked_filtering')} color="var(--chart2)" to="/queries" />
+        <Stat icon="clock" label="Average answer" value={t.queries ? ms(t.avg * 1e6) : '–'} sub={on.map((n: Any) => n.live.agh.dnsOk ? n.live.agh.dnsUs : 0).some(Boolean) ? `health check ${ms(Math.max(...on.map((n: Any) => n.live.agh.dnsUs)))} at most` : ''} color="var(--chart)" to="/nodes" />
+        <Stat icon="/sync" label="Right now" value={perSec < 10 ? perSec.toFixed(1) : num(perSec)} sub="requests per second, last two minutes" data={live?.all} color="var(--leaf)" to="/queries" />
+      </div>
+      {t.missing.length > 0 && <p class="-mt-3 mb-5"><State t="warn">These figures do not include {t.missing.map((n: Any) => n.name).join(', ')}</State></p>}
+      <FlowMap cluster={d.cluster} nodes={d.nodes} vips={d.vips} rate={live?.rate} />
       <Section title="DNS service addresses" actions={<Link to="/vips">Manage addresses</Link>} flush>
         {d.vips.length ? <table class="tbl"><thead><tr><th>Floating address</th><th>Current owner</th><th>Eligible members</th><th>State</th></tr></thead><tbody>{d.vips.map((x: Any) => <tr key={x.vip.id}><td class="mono font-semibold"><Link to="/vips">{x.vip.address.split('/')[0]}</Link><span class="block hint">{[x.vip.name,describe(d.networks?.[x.vip.networkId])].filter(Boolean).join(" · ")}</span></td><td>{x.owners.map((id: string) => d.nodes.find((n: Any) => n.id === id)?.name ?? id).join(', ') || 'None'}</td><td>{x.vip.members.length}{x.vip.autoMembers ? ' · automatic' : ''}</td><td><State t={!x.vip.enabled ? 'off' : x.owners.length === 1 && !x.duplicate ? 'ok' : 'bad'}>{!x.vip.enabled ? 'Disabled' : x.owners.length === 1 && !x.duplicate ? 'Assigned' : x.owners.length > 1 || x.duplicate ? 'Conflicting ownership' : 'Unassigned'}</State></td></tr>)}</tbody></table> : <p class="px-5 py-4 text-dim">No floating addresses configured. <Link to="/vips">Add DNS service addresses</Link> on your network.</p>}
       </Section>
@@ -91,14 +99,6 @@ export function Overview() {
         <tr><td>Unknown / other subnet</td><td>–</td><td>–</td><td class="num">{live?.subnet.unknown?.queries??0}</td><td class="num">{live?.subnet.unknown?.blocked??0}</td><td class="num">{live?.subnet.unknown?.clients??0}</td></tr>
         </tbody></table></div>
       </Section>}
-      <div class="grid grid-cols-2 xl:grid-cols-4 gap-3 sm:gap-4 mb-6">
-        <Stat icon="/queries" label="DNS requests" value={num(t.queries)} sub={period} data={series('dns_queries')} color="var(--chart)" to="/queries" />
-        <Stat icon="block" label="Blocked" value={num(t.blocked)} sub={`${pct(t.blocked, t.queries)} of all requests`} data={series('blocked_filtering')} color="var(--chart2)" to="/queries" />
-        <Stat icon="clock" label="Average answer" value={t.queries ? ms(t.avg * 1e6) : '–'} sub={on.map((n: Any) => n.live.agh.dnsOk ? n.live.agh.dnsUs : 0).some(Boolean) ? `health check ${ms(Math.max(...on.map((n: Any) => n.live.agh.dnsUs)))} at most` : ''} color="var(--chart)" to="/nodes" />
-        <Stat icon="/sync" label="Right now" value={perSec < 10 ? perSec.toFixed(1) : num(perSec)} sub="requests per second, last two minutes" data={live?.all} color="var(--leaf)" to="/queries" />
-      </div>
-      {t.missing.length > 0 && <p class="-mt-3 mb-5"><State t="warn">These figures do not include {t.missing.map((n: Any) => n.name).join(', ')}</State></p>}
-      <FlowMap cluster={d.cluster} nodes={d.nodes} vips={d.vips} rate={live?.rate} />
       <div class="grid lg:grid-cols-3 gap-x-5">
         <Top title="Most requested" rows={merge(withT, 'top_queried_domains')} total={t.queries} color="var(--chart)" to={k => '/queries?domain=' + k} empty="No requests yet. Point a device at one of the cluster addresses." />
         <Top title="Most blocked" rows={merge(withT, 'top_blocked_domains')} total={t.blocked} color="var(--chart2)" to={k => '/queries?domain=' + k} empty="Nothing has been blocked yet." />

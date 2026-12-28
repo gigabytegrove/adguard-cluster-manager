@@ -137,8 +137,9 @@ function Layout({ kind }: { kind: SkeletonKind }) {
     case 'dashboard':
       return <>
         <Metrics />
-        <Chart />
-        <TableRows rows={3} columns={4} />
+        <ClusterNodes />
+        <TableRows rows={4} columns={4} />
+        <TableRows rows={2} columns={6} />
       </>
     case 'cluster':
       return <>
