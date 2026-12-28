@@ -22,6 +22,11 @@ Manage independent AdGuard Home servers as one high-availability DNS service, wi
 </p>
 <!-- GIGABYTE GROVE REPOSITORY BADGES END -->
 
+[![Join the Gigabyte Grove Discord](https://img.shields.io/badge/Discord-Join%20Our%20Community-5865F2?style=for-the-badge&logo=discord&logoColor=white)](https://discord.gg/6Nvbc5cjtj)
+
+**Join the Gigabyte Grove community.** Join our [official Discord community](https://discord.gg/6Nvbc5cjtj) to get faster help, connect with other users and developers, suggest features, test upcoming releases, and contribute to the development and continued support of this project.
+
+
 <p align="center">
   <a href="#quick-start">Install</a> ·
   <a href="#features">Features</a> ·
@@ -284,9 +289,3 @@ AdGuard Cluster Manager is an independent [Gigabyte Grove](https://github.com/gi
 The project orchestrates official [AdGuard Home](https://github.com/AdguardTeam/AdGuardHome), [Unbound](https://nlnetlabs.nl/projects/unbound/about/) and [Keepalived](https://www.keepalived.org/) components on supported platforms. It is not affiliated with or endorsed by AdGuard.
 
 AdGuard Cluster Manager is distributed under the [MIT License](LICENSE). See [third-party notices](THIRD_PARTY_NOTICES.md) for dependency licensing and attribution.
-
-## Join the Gigabyte Grove Community
-
-[![Join the Gigabyte Grove Discord](https://img.shields.io/badge/Discord-Join%20Our%20Community-5865F2?style=for-the-badge&logo=discord&logoColor=white)](https://discord.gg/6Nvbc5cjtj)
-
-Join our [official Discord community](https://discord.gg/6Nvbc5cjtj) to get faster help, connect with other users and developers, suggest features, test upcoming releases, and contribute to the development and continued support of this project.
