@@ -125,7 +125,16 @@ func (a *App) registerRPC() {
 			a.updates.mu.Lock()
 			l, at := a.updates.List, a.updates.At
 			a.updates.mu.Unlock()
-			if len(l) == 0 || in.Refresh && time.Since(time.UnixMilli(at)) > 20*time.Second {
+			incomplete := false
+			for _, component := range l {
+				if component.Supported && !isOSAction(component.Key) &&
+					(component.Installed == "" || component.Available == "") {
+					incomplete = true
+					break
+				}
+			}
+			age := time.Since(time.UnixMilli(at))
+			if len(l) == 0 || (in.Refresh || incomplete) && age > 20*time.Second {
 				l = a.checkUpdates(ctx, false)
 			}
 			return l, nil

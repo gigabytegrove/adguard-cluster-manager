@@ -48,17 +48,101 @@ type Listener = (topic: string, data: Any) => void
 const listeners = new Set<Listener>()
 let source: EventSource | null = null
 let linked = false
+let liveEnabled = false
+let reconnectTimer: number | undefined
+let heartbeatTimer: number | undefined
+let heartbeatBusy = false
+let liveGeneration = 0
+let reconnectDelay = 1000
 const linkListeners = new Set<(v: boolean) => void>()
 const setLinked = (v: boolean) => { if (linked !== v) { linked = v; linkListeners.forEach(f => f(v)) } }
 
-export function startLive() {
-  if (source) return
-  source = new EventSource('/api/v1/events/stream')
-  source.onopen = () => setLinked(true)
-  source.onerror = () => { setLinked(false); if (source?.readyState === 2) { stopLive(); setTimeout(startLive, 4000) } }
-  source.onmessage = m => { const d = JSON.parse(m.data); listeners.forEach(f => f(d.topic, d.data)) }
+function refreshLiveData() {
+  listeners.forEach(f => f('__reconnected', null))
 }
-export function stopLive() { source?.close(); source = null; setLinked(false) }
+
+function markConnected() {
+  const recovered = !linked
+  reconnectDelay = 1000
+  setLinked(true)
+  if (recovered) refreshLiveData()
+}
+
+function connectLive() {
+  if (!liveEnabled || source) return
+  const stream = new EventSource('/api/v1/events/stream')
+  source = stream
+  stream.onopen = () => {
+    if (source === stream && liveEnabled) markConnected()
+  }
+  stream.onerror = () => {
+    if (source !== stream || !liveEnabled) return
+    setLinked(false)
+    stream.close()
+    source = null
+    if (reconnectTimer !== undefined) return
+    reconnectTimer = window.setTimeout(() => {
+      reconnectTimer = undefined
+      connectLive()
+    }, reconnectDelay)
+    reconnectDelay = Math.min(reconnectDelay * 2, 10000)
+  }
+  stream.onmessage = m => {
+    if (source !== stream || !liveEnabled) return
+    try {
+      const d = JSON.parse(m.data)
+      listeners.forEach(f => f(d.topic, d.data))
+    } catch {
+      // A malformed event must not interrupt subsequent events.
+    }
+  }
+}
+
+async function heartbeat() {
+  if (!liveEnabled || heartbeatBusy) return
+  heartbeatBusy = true
+  const generation = liveGeneration
+  const controller = new AbortController()
+  const timeout = window.setTimeout(() => controller.abort(), 5000)
+  try {
+    const result = await api<Any>('GET', '/auth/me', undefined, {}, controller.signal)
+    if (!liveEnabled || generation !== liveGeneration) return
+    if (!result || typeof result.csrf !== 'string') {
+      throw new Error('Invalid management response')
+    }
+    setCsrf(result.csrf)
+    if (source?.readyState === EventSource.OPEN) markConnected()
+    else connectLive()
+  } catch {
+    if (liveEnabled && generation === liveGeneration) setLinked(false)
+  } finally {
+    clearTimeout(timeout)
+    if (generation === liveGeneration) heartbeatBusy = false
+  }
+}
+
+export function startLive() {
+  if (liveEnabled) return
+  liveEnabled = true
+  liveGeneration++
+  connectLive()
+  heartbeatTimer = window.setInterval(() => void heartbeat(), 5000)
+  void heartbeat()
+}
+
+export function stopLive() {
+  liveEnabled = false
+  liveGeneration++
+  source?.close()
+  source = null
+  if (reconnectTimer !== undefined) clearTimeout(reconnectTimer)
+  if (heartbeatTimer !== undefined) clearInterval(heartbeatTimer)
+  reconnectTimer = undefined
+  heartbeatTimer = undefined
+  heartbeatBusy = false
+  reconnectDelay = 1000
+  setLinked(false)
+}
 export function useLinked() {
   const [v, set] = useState(linked)
   useEffect(() => { linkListeners.add(set); set(linked); return () => { linkListeners.delete(set) } }, [])
@@ -95,9 +179,13 @@ export function useApi<T = Any>(path: string | null, topics: string[] = [], ever
   }, [load, every])
   const timer = useRef<number | undefined>(undefined)
   useTopic(t => {
-    if (!topics.includes(t) || timer.current) return
+    if ((t !== '__reconnected' && !topics.includes(t)) || timer.current) return
     timer.current = window.setTimeout(() => { timer.current = undefined; void load() }, 700) as unknown as number
   })
+  useEffect(() => () => {
+    if (timer.current !== undefined) clearTimeout(timer.current)
+    seq.current++
+  }, [load])
   return { ...s, reload: load }
 }
 

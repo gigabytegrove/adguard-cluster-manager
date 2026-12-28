@@ -1,3 +1,24 @@
+# AGCM v1.1.4
+
+## Management connection recovery
+
+- Detect interrupted management connections and display a persistent reconnecting notice.
+- Retry the management event stream automatically with bounded backoff.
+- Refresh subscribed API data when the management connection recovers.
+- Refresh the session CSRF token after a management service restart.
+
+## Rolling-update monitoring
+
+- Retain the last known update plan during temporary status interruptions.
+- Poll update progress every five seconds.
+- Prevent starting another update while status is uncertain.
+- Automatically retry incomplete release information and refresh installed versions after maintenance.
+
+Existing replicated update plans, DNS health verification, quorum checks,
+virtual address placement and rollback mechanisms remain unchanged.
+
+---
+
 # Changelog
 
 ## 1.1.3

@@ -1,5 +1,5 @@
-import { useState } from 'preact/hooks'
-import { Any, api, can, go, plural, useApi, useLocation, when } from '../lib'
+import { useEffect, useRef, useState } from 'preact/hooks'
+import { Any, api, can, go, plural, useApi, useLinked, useLocation, when } from '../lib'
 import { Button, Check, confirmThen, Data, Empty, Glyph, Link, Missing, Notice, Page, Problem, Section, State, Tabs, Tone, toast, useAction } from '../ui'
 import { onDemand, selectedUpdates, summarizeUpdates, type UpdateComponent, type UpdateNode } from './update-state'
 
@@ -43,7 +43,65 @@ function InstalledVersions({ nodes }: { nodes: UpdateNode[] }) {
 }
 
 export function Updates() {
-  const q = useApi<Any>('/updates', ['update'], 60000)
+  const q = useApi<Any>('/updates', ['update', 'cluster'], 5000)
+  const connected = useLinked()
+  const previousPlan = useRef<Any>(null)
+  const [refreshing, setRefreshing] = useState(false)
+  const [refreshNeeded, setRefreshNeeded] = useState(false)
+  const refreshBusy = useRef(false)
+  const refreshGeneration = useRef(0)
+
+  useEffect(() => {
+    if (q.data?.plan) previousPlan.current = q.data.plan
+  }, [q.data])
+
+  const reportedPlan = q.data?.plan
+  const knownPlan = reportedPlan ?? previousPlan.current
+  const running = knownPlan?.status === 'running'
+  const incomplete = summarizeUpdates(q.data?.nodes ?? []).incomplete
+  const missingPlan = !reportedPlan && !!previousPlan.current
+
+  useEffect(() => {
+    if (!connected || q.error || missingPlan) {
+      setRefreshNeeded(true)
+    }
+  }, [connected, q.error, missingPlan])
+
+  useEffect(() => {
+    if (reportedPlan?.status === 'done' ||
+        reportedPlan?.status === 'failed' ||
+        reportedPlan?.status === 'cancelled') {
+      setRefreshNeeded(true)
+    }
+  }, [reportedPlan?.id, reportedPlan?.status])
+
+  useEffect(() => {
+    if (!connected || running || !q.data) return
+    if (!refreshNeeded && !incomplete) return
+    const generation = ++refreshGeneration.current
+    const refresh = async () => {
+      if (refreshBusy.current || document.hidden) return
+      refreshBusy.current = true
+      setRefreshing(true)
+      try {
+        await api('GET', '/updates?refresh=1')
+        if (generation !== refreshGeneration.current) return
+        await q.reload()
+        if (generation === refreshGeneration.current) setRefreshNeeded(false)
+      } catch {
+        // Keep the last known data and retry after recovery.
+      } finally {
+        refreshBusy.current = false
+        setRefreshing(false)
+      }
+    }
+    const timer = window.setInterval(() => void refresh(), 30000)
+    void refresh()
+    return () => {
+      clearInterval(timer)
+      refreshGeneration.current++
+    }
+  }, [connected, running, refreshNeeded, incomplete, !!q.data, q.reload])
   const [sel, setSel] = useState<string[] | null>(null)
   const [major, setMajor] = useState(false)
   const act = useAction()
@@ -51,19 +109,21 @@ export function Updates() {
   const tab = requested === 'installed' || requested === 'last' ? requested : 'overview'
   const navigate = (t: string) => go('/updates?tab=' + t, true)
   const admin = can('admin')
-  return <Page title="Updates" about="Manage software releases and rolling node maintenance." actions={<Button busy={act.busy} onClick={() => void act.run(async () => { await api('GET', '/updates?refresh=1'); await q.reload() }, 'Checked the official sources')}>Check for updates</Button>}>
+  return <Page title="Updates" about="Manage software releases and rolling node maintenance." actions={<Button disabled={!connected || running || refreshing} busy={act.busy || refreshing} onClick={() => void act.run(async () => { await api('GET', '/updates?refresh=1'); await q.reload() }, 'Checked the official sources')}>Check for updates</Button>}>
     <Problem text={act.error} />
+    {(!connected || q.error || missingPlan) && <Notice t="warn" title="Waiting for current update status">The last known update information is retained. AGCM will recover the current status automatically when management connectivity returns.</Notice>}
+    {connected && refreshing && <Notice t="off" title="Refreshing installed versions">Checking the official release sources and current node versions.</Notice>}
     <Data q={q}>{d => {
       const nodes: UpdateNode[] = d.nodes ?? []
       const names = Object.fromEntries(nodes.map(n => [n.node, n.name]))
-      const p = d.plan, run = p?.status === 'running'
+      const p = d.plan ?? previousPlan.current, run = p?.status === 'running'
       const { options, targets, external, affected, incomplete } = summarizeUpdates(nodes)
       const keys = selectedUpdates(options, sel)
       const hasMajor = options.some(c => keys.includes(c.key) && c.major)
       const unavailable = nodes.filter(n => !n.ok)
-      const canStart = admin && !q.error && !unavailable.length && nodes.length > 0 && keys.length > 0 && (!hasMajor || major)
+      const canStart = admin && connected && !run && !refreshing && !refreshNeeded && !missingPlan && !q.error && !unavailable.length && nodes.length > 0 && keys.length > 0 && (!hasMajor || major)
       const pending = targets.length > 0
-      const stop = run && admin && !p.steps.some((s: Any) => s.status === 'running' && onDemand(s.component)) ? () => confirmThen({ title: 'Stop the rolling update?', body: 'The step that is running finishes. Remaining steps are not started.', action: 'Stop update', run: async () => { await api('POST', '/updates/cancel', {}); await q.reload() } }) : undefined
+      const stop = run && connected && !missingPlan && !q.error && admin && !p.steps.some((s: Any) => s.status === 'running' && onDemand(s.component)) ? () => confirmThen({ title: 'Stop the rolling update?', body: 'The step that is running finishes. Remaining steps are not started.', action: 'Stop update', run: async () => { await api('POST', '/updates/cancel', {}); await q.reload() } }) : undefined
       const start = () => confirmThen({ title: 'Start the rolling update?', body: `${keys.map(k => comp[k] ?? k).join(', ')} on every node that needs it, one node at a time.`, action: 'Start update', run: async () => { await api('POST', '/updates/plan', { components: keys, allowMajor: major }); setSel(null); setMajor(false); navigate('overview'); toast('The update has started'); await q.reload() } })
       return <>
         <div class={'rounded-lg border px-5 py-5 mb-5 ' + (run || pending ? 'bg-tint border-accent/40' : 'panel')}>

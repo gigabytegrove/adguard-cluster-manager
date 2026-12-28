@@ -80,6 +80,7 @@ function Shell({ me, onOut }: { me: Me; onOut: () => void }) {
   const { path } = useLocation()
   const [open, setOpen] = useState(false)
   const [pal, setPal] = useState(false)
+  const connected = useLinked()
   useEffect(() => { const k = (e: KeyboardEvent) => { if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') { e.preventDefault(); setPal(v => !v) } }; addEventListener('keydown', k); return () => removeEventListener('keydown', k) }, [])
   const cfg = useApi<Any>('/config', ['config'])
   const policies=useApi<Any>('/policies',['config','cluster'],30000)
@@ -108,6 +109,15 @@ function Shell({ me, onOut }: { me: Me; onOut: () => void }) {
           <Button kind="quiet" small onClick={async () => { try { await api('POST', '/auth/logout') } finally { onOut() } }}>Sign out</Button>
         </div>
       </header>
+      {!connected && <div role="status" aria-live="polite" class="border-b border-line bg-sunken px-4 lg:px-8 py-3">
+        <div class="flex items-center gap-3">
+          <State t="warn">Reconnecting</State>
+          <div>
+            <p class="font-semibold">Management connection interrupted</p>
+            <p class="text-dim text-sm">Showing the last available information. DNS may still be working. AGCM will reconnect automatically; do not restart an update.</p>
+          </div>
+        </div>
+      </div>}
       <main id="main" tabIndex={-1} class="flex-1 px-4 lg:px-8 py-7 max-w-[100rem] w-full mx-auto outline-none" key={path}>{['/','/records','/filtering','/clients','/security','/resolvers','/sync','/history','/backups'].includes(base)&&policies.data&&<div class="flex flex-wrap items-center gap-3 mb-5 pb-3 border-b border-line">
         <label class="font-semibold" for="active-policy">DNS policy</label><select id="active-policy" class="input !w-auto max-w-full" value={policyID()} onChange={e=>{const id=e.currentTarget.value;if(window.confirm('Switch DNS policy? Unsaved changes on this page will be discarded.'))selectPolicy(id);else e.currentTarget.value=policyID()}}>{policies.data.policies.map((p:Any)=><option key={p.id} value={p.id}>{p.name}</option>)}</select>
         {selected&&<span class="hint">{selected.nodes.length} nodes · revision {selected.revision}</span>}<Link to="/policies">Manage DNS policies</Link>
