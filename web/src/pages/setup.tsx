@@ -16,7 +16,21 @@ export function Setup({ onDone }: { onDone: () => void }) {
   const [adg, setAdg] = useState<Any>(null)
   const [prog, setProg] = useState<Any>(null)
   const act = useAction()
-  const S = (p: Any) => setF((o: Any) => ({ ...o, ...p })), H = { 'X-Setup-Code': code.trim() }
+  const S = (p: Any) => {
+    const previewFields = ['mode', 'token', 'joinAddress', 'agh', 'aghUrl', 'aghDir', 'aghUser', 'aghPassword']
+    const invalidatesPreview = previewFields.some(k => Object.prototype.hasOwnProperty.call(p, k) && p[k] !== f[k])
+    if (invalidatesPreview) setPrev(null)
+    setF((o: Any) => ({
+      ...o,
+      ...p,
+      ...(invalidatesPreview ? { acceptReplace: false } : {}),
+    }))
+  }
+  const H = { 'X-Setup-Code': code.trim() }
+  const chooseMode = (mode: 'create' | 'join', joinAddress = '') => {
+    setPrev(null)
+    S({ mode, joinAddress, token: '', acceptReplace: false })
+  }
   const inspect = async () => { const d = await api<Any>('GET', '/setup/inspect', undefined, H); setM(d.machine); setFound(d.discovered); return d.machine }
   useEffect(() => { document.title = 'Set up – AdGuard Cluster Manager'; void api<Any>('GET', '/setup/status').then(s => { if (s.busy || s.done) { setProg(s); setStep('run') } }).catch(() => {}) }, [])
   useEffect(() => {
@@ -42,12 +56,12 @@ export function Setup({ onDone }: { onDone: () => void }) {
     return box(done ? 'This node is ready' : err ? 'Setup stopped' : 'Installing', done ? '' : err ? 'The changes made by this attempt were undone.' : 'This takes a few minutes. You can close this page; the work continues.', <>
       {err && <Notice t="bad" title="Reason">{err}</Notice>}
       <ol class="panel divide-y divide-line">{prog?.steps?.map((s: Any, i: number) => <li key={i} class="px-4 py-2.5"><State t={({ done: 'ok', running: 'wait', failed: 'bad', undone: 'off' } as Any)[s.status]}><span class="text-ink">{s.name}</span></State>{s.detail && <p class="hint pl-[1.4rem] [overflow-wrap:anywhere]">{s.detail}</p>}</li>)}</ol>
-      <div class="mt-5">{done && <><p class="mb-3">Sign in with {f.mode === 'join' ? 'your cluster account' : 'the administrator you just created'}. Then set your DHCP server to hand out the DNS addresses of the cluster.</p><Button kind="primary" onClick={onDone}>Open the interface</Button></>}{err && <Button onClick={() => { setProg(null); setStep(m ? 'review' : 'code') }}>Back to the settings</Button>}</div></>)
+      <div class="mt-5">{done && <><p class="mb-3">Sign in with {f.mode === 'join' ? 'your cluster account' : 'the administrator you just created'}. Then configure your DHCP server to advertise only the DNS addresses assigned to this network's policy.</p><Button kind="primary" onClick={onDone}>Open the interface</Button></>}{err && <Button onClick={() => { setProg(null); setStep(m ? 'review' : 'code') }}>Back to the settings</Button>}</div></>)
   }
   if (step === 'mode') return box('What do you want to do?', '', <>
     {m.blockers.map((b: string) => <Notice key={b} t="bad" title={b} />)}{m.warnings.map((b: string) => <Notice key={b} t="warn" title={b} />)}
-    <div class="grid gap-3">{choice(f.mode === 'create', () => S({ mode: 'create' }), 'Start a DNS deployment', 'Start with one node. You can add more DNS servers and failover addresses later.')}{choice(f.mode === 'join', () => S({ mode: 'join' }), 'Join an existing deployment', <>You need a token from the cluster: open its Nodes page and choose “Add node”.</>)}</div>
-    <h2 class="mt-7 mb-2">Clusters found on this network</h2>{clusters.length ? <ul class="panel divide-y divide-line">{clusters.map(c => <li key={c.cluster} class="px-4 py-2.5 flex flex-wrap justify-between gap-2"><span><b class="font-semibold">{c.clusterName}</b> <span class="hint mono">{c.address}</span></span><Button small onClick={() => S({ mode: 'join', joinAddress: c.clusterAddr })}>Join this one</Button></li>)}</ul> : <p class="hint">None so far. The search continues while this page is open. You can join a cluster on another network with its token.</p>}
+    <div class="grid gap-3">{choice(f.mode === 'create', () => chooseMode('create'), 'Create an independent cluster', 'Use separate administration, DNS configuration and virtual addresses. Discovered clusters will not be joined.')}{choice(f.mode === 'join', () => chooseMode('join'), 'Join an existing cluster', <>Share cluster management while using an existing or separate DNS policy. Generate a policy-specific enrollment token under Nodes → Add node on the destination cluster.</>)}</div>
+    <h2 class="mt-7 mb-2">Clusters found on this network</h2>{clusters.length ? <ul class="panel divide-y divide-line">{clusters.map(c => <li key={c.cluster} class="px-4 py-2.5 flex flex-wrap justify-between gap-2"><span><b class="font-semibold">{c.clusterName}</b> <span class="hint mono">{c.address}</span></span><Button small onClick={() => chooseMode('join', c.clusterAddr)}>Select cluster</Button></li>)}</ul> : <p class="hint">None so far. The search continues while this page is open. You can join a cluster on another network with its token.</p>}
     <h2 class="mt-7 mb-2">This machine</h2><Facts items={[['System', m.distro], ['Architecture', m.arch], ['Memory', bytes(m.memory)], ['Free disk space', bytes(m.diskFree)], ['AdGuard Home', m.agh.present ? `found${m.agh.version ? ' ' + m.agh.version : ''}${m.agh.container ? ', in a container' : ''}` : 'not installed'], ['Port 53', m.port53 ? 'used by ' + m.port53 : 'free'], ['Unbound', m.resolver ? 'found ' + m.resolver : 'will be installed'], ['Virtual addresses', m.vipPossible ? 'possible' : 'not on this system']]} />
     <Nav ok={!!f.mode && !m.blockers.length} /></>)
   if (step === 'node') { const pw = f.mode === 'create' && f.adminPassword.length > 0 && f.adminPassword.length < 10; return box('Name and access', '', <div class="grid gap-4">
@@ -66,14 +80,59 @@ export function Setup({ onDone }: { onDone: () => void }) {
     {!adopt && f.mode === 'create' && <Check label="Start with the AdGuard DNS filter" hint="A general ad and tracker list. More lists are available later." checked={f.startBlocklist} onChange={startBlocklist => S({ startBlocklist })} />}
     {!adopt && <details><summary class="font-medium">Listening addresses</summary><div class="grid sm:grid-cols-2 gap-4 mt-3"><Input label="DNS address" mono hint="0.0.0.0 is needed for virtual addresses." value={f.dnsHost} onChange={dnsHost => S({ dnsHost })} /><NumberInput label="DNS port" value={f.dnsPort} onChange={dnsPort => S({ dnsPort })} /><Input label="AdGuard Home web address" mono value={f.aghWebHost} onChange={aghWebHost => S({ aghWebHost })} /><NumberInput label="AdGuard Home web port" value={f.aghWebPort} onChange={aghWebPort => S({ aghWebPort })} /></div></details>}
     <Nav ok={adopt ? !!adg : !(m.agh.present && !m.agh.container)} /></div>) }
-  if (step === 'join') return box('Join the cluster', 'The token proves to the cluster that this node may join, and proves to this node that it talks to the right cluster.', <div class="grid gap-4">
+  if (step === 'join') return box('Choose the destination DNS policy', 'The enrollment token identifies both the destination cluster and the DNS policy this node will use.', <div class="grid gap-4">
+    <Notice t="off" title="Existing or independent DNS settings">
+      To use an existing policy, select it when creating the token under Nodes → Add node.
+      To keep this node in the same cluster with independent DNS settings, choose Adopt as a new policy when creating the token.
+      Virtual addresses are configured separately for each policy.
+    </Notice>
     <div><label class="block font-medium mb-1" for="tok">Enrollment token</label><textarea id="tok" class="input" rows={4} value={f.token} onInput={e => { setPrev(null); S({ token: e.currentTarget.value.replace(/\s/g, '') }) }} spellcheck={false} /></div>
     <Input label="Address of a cluster node (optional)" mono hint="Only if the addresses in the token cannot be reached from here." value={f.joinAddress} onChange={joinAddress => { setPrev(null); S({ joinAddress }) }} placeholder="192.168.0.11:8444" />
-    {prev && <><Notice t="ok" title={`Found “${prev.clusterName}” with ${prev.nodes.join(', ')}`}>DNS policy: {prev.policyName||'Default'}. {prev.newPolicy?'The configuration on this node will become a new policy.':'Nothing has been changed yet.'}</Notice>
-      {prev.differences.length > 0 ? <><h2>These settings on this node will be replaced</h2>{prev.differences.map((d: Any) => <details key={d.section} class="panel px-4 py-2"><summary class="font-medium">{d.title}</summary><div class="mt-2"><Diff before={d.local} after={d.cluster} left="This node now" right="From the cluster" /></div></details>)}<Check label="Replace them with the cluster's settings" hint="A copy of the present configuration is saved first, and can be restored on the node page." checked={f.acceptReplace} onChange={acceptReplace => S({ acceptReplace })} /></> : f.agh === 'adopt' && <State t="ok">This node already has the same settings</State>}</>}
-    <Nav label={prev ? 'Continue' : 'Check token'} ok={!!f.token && (!prev || !prev.differences.length || f.acceptReplace)} onNext={() => prev ? next() : act.run(async () => setPrev(await api('POST', '/setup/join-preview', request(), H)))} /></div>)
+    {prev && <><Notice t="ok" title={`Verified cluster: ${prev.clusterName}`}>
+      The enrollment token has been accepted. Nothing has been changed on this machine.
+    </Notice>
+      <Facts cols={1} items={[
+        ['Destination cluster', prev.clusterName],
+        ['Cluster members', prev.nodes.join(', ')],
+        ['DNS policy', prev.policyName || 'Not reported by this cluster'],
+        ['Policy enrollment', prev.newPolicy ? 'Create a separate DNS policy' : 'Join the selected existing policy'],
+        ['DNS configuration', prev.newPolicy ? 'This node will seed the new policy' : 'This node will synchronize with the selected policy'],
+        ['Virtual addresses', 'Managed separately for the selected DNS policy'],
+      ]} />
+      {prev.differences.length > 0 ? <><h2>These settings on this node will be replaced</h2>{prev.differences.map((d: Any) => <details key={d.section} class="panel px-4 py-2"><summary class="font-medium">{d.title}</summary><div class="mt-2"><Diff before={d.local} after={d.cluster} left="This node now" right="From the cluster" /></div></details>)}<Check label="Replace them with the cluster's settings" hint="A copy of the present configuration is saved first, and can be restored on the node page." checked={f.acceptReplace} onChange={acceptReplace => S({ acceptReplace })} /></> : f.agh === 'adopt' && <State t="ok">{prev.newPolicy ? 'The existing DNS configuration will seed the new policy' : 'No configuration differences were reported'}</State>}</>}
+    <div class="flex flex-wrap gap-2">
+      <Button disabled={act.busy} onClick={() => {
+        chooseMode('create')
+        setStep('node')
+      }}>Create an independent cluster instead</Button>
+      <Button disabled={act.busy} onClick={() => {
+        setPrev(null)
+        S({ token: '', acceptReplace: false })
+      }}>Use another enrollment token</Button>
+    </div>
+    <Nav label={prev ? 'Continue' : 'Check token'} ok={!!f.token && (!prev || !!prev.policyName && (!prev.differences.length || f.acceptReplace))} onNext={() => prev ? next() : act.run(async () => setPrev(await api('POST', '/setup/join-preview', request(), H)))} /></div>)
   return box('Check and install', 'Nothing has been changed on this machine so far.', <><Facts cols={1} items={[
-    ['Cluster', f.mode === 'join' ? `Join “${prev?.clusterName}”` : `Create “${f.clusterName}”`], ['This node', `${f.nodeName} at ${f.address}`], ['AdGuard Home', f.agh === 'adopt' ? `Keep the one at ${f.aghUrl}` : `Install, web page on port ${f.aghWebPort}`], ['DNS', f.agh === 'adopt' ? 'Listening addresses stay as they are' : `${f.dnsHost}, port ${f.dnsPort}`], ['Recursive resolver', !f.resolver ? 'Not installed' : f.useResolver || f.mode === 'join' ? 'Unbound on 127.0.0.1, port 5335' : 'Installed, not used yet'],
+    ['Cluster', f.mode === 'join' ? `Join “${prev?.clusterName}”` : `Create independent cluster “${f.clusterName}”`],
+    ['DNS policy', f.mode === 'join' ? (prev?.policyName || 'Not verified') : 'Default — independent cluster'],
+    ['Policy enrollment', f.mode === 'join' ? (prev?.newPolicy ? 'Create a separate policy from this node' : 'Synchronize with the selected existing policy') : 'Create the initial DNS policy'],
+    ['This node', `${f.nodeName} at ${f.address}`], ['AdGuard Home', f.agh === 'adopt' ? `Keep the one at ${f.aghUrl}` : `Install, web page on port ${f.aghWebPort}`], ['DNS', f.agh === 'adopt' ? 'Listening addresses stay as they are' : `${f.dnsHost}, port ${f.dnsPort}`], ['Recursive resolver', !f.resolver ? 'Not installed' : f.useResolver || f.mode === 'join' ? 'Unbound on 127.0.0.1, port 5335' : 'Installed, not used yet'],
     ['Virtual addresses', f.failover && m.vipPossible ? 'Prepared. You add addresses later' : 'Not on this node'], ...(m.stubFix && f.agh === 'fresh' ? [['systemd-resolved', f.fixStub ? 'Local listener turned off' : 'Unchanged'] as [string, string]] : []), ['Ports to allow', 'TCP 8443 for this interface, TCP 8444 between nodes, port 53 for DNS']]} />
-    <p class="hint mt-4 flex gap-2"><Icon n="ok" class="mt-1" />If a step fails, the changes are undone.</p><Nav label="Install" onNext={() => act.run(async () => { await api('POST', '/setup/run', request(), H); setProg(null); setStep('run') })} /></>)
+    <p class="hint mt-4 flex gap-2"><Icon n="ok" class="mt-1" />If a step fails, the changes are undone.</p><Nav label="Install" ok={f.mode === 'create' || !!prev?.policyName && (!prev.differences.length || f.acceptReplace)} onNext={() => act.run(async () => {
+      if (f.mode === 'join') {
+        const current = await api<Any>('POST', '/setup/join-preview', request(), H)
+        if (!prev || current.clusterName !== prev.clusterName ||
+            current.policyName !== prev.policyName ||
+            current.newPolicy !== prev.newPolicy ||
+            current.revision !== prev.revision ||
+            JSON.stringify(current.differences) !== JSON.stringify(prev.differences)) {
+          setPrev(current)
+          S({ acceptReplace: false })
+          setStep('join')
+          throw new Error('The destination policy or configuration changed. Review it again before installing.')
+        }
+      }
+      await api('POST', '/setup/run', request(), H)
+      setProg(null)
+      setStep('run')
+    })} /></>)
 }
