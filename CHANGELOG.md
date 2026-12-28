@@ -1,3 +1,43 @@
+# AGCM v1.1.7
+
+## Dashboard and setup
+
+- Restore the four overview metrics and cluster topology to the top of the dashboard.
+- Preserve existing dashboard components, styling and service-network information.
+- Persist completed setup checklists in replicated cluster state.
+- Align dashboard loading skeletons with the revised section order.
+
+## Rolling updates
+
+- Reconcile node inventories against shared release targets.
+- Cache release discovery between requests and coalesce concurrent checks.
+- Throttle explicit refreshes and retry failed release sources.
+- Prevent incomplete inventories from being presented as fully up to date.
+- Disable update installation while required inventory is incomplete.
+- Reject incomplete, inconsistent or unreachable cluster inventories before maintenance.
+- Require explicit approval for major-version upgrades.
+- Verify completed manager update steps before marking a rolling update successful.
+- Preserve automatic management reconnection and update progress recovery.
+
+## DNS policies and enrollment
+
+- Provide explicit independent-cluster creation in the interactive installer.
+- Support policy-specific enrollment through the CLI and web interface.
+- Add CLI token options for existing and newly adopted DNS policies.
+- Display the destination cluster and DNS policy during enrollment preview and final review.
+- Allow web setup users to select another enrollment token or create an independent cluster.
+- Invalidate stale enrollment previews when relevant setup options change.
+- Recheck the destination policy and configuration before installation.
+- Preserve existing policy-scoped configuration and virtual-address management.
+
+## Regression coverage
+
+- Add shared release inventory, rolling-update preflight and release-cache tests.
+- Validate concurrent cache access using the Go race detector.
+- Retain existing policy isolation, enrollment, frontend and runtime regression coverage.
+
+---
+
 # AGCM v1.1.6
 
 ## Loading experience
