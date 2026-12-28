@@ -135,7 +135,7 @@ func (a *App) webHandler() http.Handler {
 		a.setup.Done, a.setup.Error, a.setup.code = true, "", ""
 		a.setup.mu.Unlock()
 		os.Remove(a.file("setup-code"))
-		return okay, nil
+		return map[string]bool{"ok": true}, nil
 	})
 	m.HandleFunc("/api/", func(w http.ResponseWriter, _ *http.Request) { writeErr(w, fail(404, "Unknown address")) })
 	m.Handle("/", assets())
