@@ -88,7 +88,7 @@ function Presets({ s, onClose }: Any) {
       <Notice t="bad" title="These lists may disrupt access to legitimate services">All selected lists will be enabled on every node in this policy. DNS, login, VPNs, streaming or device features may be affected. Make sure you can access this manager and restore filtering if necessary.</Notice>
       {risky.map(p => <div key={p.id} class="border-b border-line pb-3"><b>{p.name}</b><p class="hint">{p.reason}</p></div>)}
       <p>{plural(picked.length, 'list')} will be activated across the cluster.</p>
-    </> : <Data q={q}>{d => <>
+    </> : <Data q={q} skeleton="table">{d => <>
       <p>Browse the complete AdGuard DNS filter registry. Start with a general list; overlapping subscriptions consume extra memory without necessarily improving coverage.</p>
       {d.error && <Notice t="warn" title="Registry refresh unavailable">{d.error}</Notice>}
       <div class="grid gap-3 sm:grid-cols-3">

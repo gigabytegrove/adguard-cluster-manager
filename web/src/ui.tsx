@@ -1,6 +1,8 @@
 import type { ButtonHTMLAttributes, ComponentChildren, VNode } from 'preact'
 import { useEffect, useId, useRef, useState } from 'preact/hooks'
 import { Any, ApiError, go, Loaded, when } from './lib'
+import { LoadingSkeleton, skeletonKind, type SkeletonKind } from './skeleton'
+export { LoadingSkeleton } from './skeleton'
 
 type Kids = { children?: ComponentChildren }
 
@@ -88,10 +90,10 @@ export function Check({ label, hint, checked, onChange, disabled }: { label: Com
 }
 
 // Data wrapper that covers loading, error, empty and stale states.
-export function Data<T>({ q, children, empty }: { q: Loaded<T>; children: (d: T) => ComponentChildren; empty?: ComponentChildren }) {
+export function Data<T>({ q, children, empty, skeleton = 'section' }: { q: Loaded<T>; children: (d: T) => ComponentChildren; empty?: ComponentChildren; skeleton?: SkeletonKind | 'page' }) {
   if (!q.data) return q.error
     ? <Notice t="bad" title="This could not be loaded">{q.error} <Button small onClick={() => void q.reload()} class="mt-2">Try again</Button></Notice>
-    : <div class="grid gap-3 p-5" role="status"><span class="sr-only">Loading</span>{[70, 92, 55].map(w => <span key={w} class="skeleton" style={`width:${w}%`} />)}</div>
+    : <LoadingSkeleton kind={skeleton === 'page' ? skeletonKind(location.pathname) : skeleton} />
   return <>
     {q.error && <Notice t="warn" title={'Showing data from ' + when(q.at, true)}>{q.error}</Notice>}
     {empty && Array.isArray(q.data) && !q.data.length ? <Empty>{empty}</Empty> : children(q.data)}

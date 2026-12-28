@@ -25,7 +25,7 @@ function Revisions({ names }: Any) {
 function Events({ names }: Any) {
   const [c, setC] = useState('')
   const q = useApi<Any>('/events?class=' + c, ['event'])
-  return <><div class="flex flex-wrap gap-2 mb-4" role="group" aria-label="Kind of event">{[['', 'All'], ['cluster', 'Cluster'], ['dns', 'DNS'], ['vip', 'Virtual IPs'], ['sync', 'Synchronization'], ['security', 'Security'], ['update', 'Updates'], ['backup', 'Backups'], ['system', 'System']].map(([k, l]) => <Button small key={k} aria-pressed={c === k} kind={c === k ? 'primary' : undefined} onClick={() => setC(k)}>{l}</Button>)}</div><Data q={q}>{d => <><Missing items={d.missing} /><div class="panel overflow-x-auto"><EventTable items={d.items} names={names} empty="No events of this kind." /></div></>}</Data></>
+  return <><div class="flex flex-wrap gap-2 mb-4" role="group" aria-label="Kind of event">{[['', 'All'], ['cluster', 'Cluster'], ['dns', 'DNS'], ['vip', 'Virtual IPs'], ['sync', 'Synchronization'], ['security', 'Security'], ['update', 'Updates'], ['backup', 'Backups'], ['system', 'System']].map(([k, l]) => <Button small key={k} aria-pressed={c === k} kind={c === k ? 'primary' : undefined} onClick={() => setC(k)}>{l}</Button>)}</div><Data q={q} skeleton="log">{d => <><Missing items={d.missing} /><div class="panel overflow-x-auto"><EventTable items={d.items} names={names} empty="No events of this kind." /></div></>}</Data></>
 }
 
 function Audit({ names }: Any) {

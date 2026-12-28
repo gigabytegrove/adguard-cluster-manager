@@ -17,7 +17,7 @@ export function VirtualIPs() {
   return <Page title="Virtual IPs" about="DNS addresses that move to another node when their holder fails. Give these addresses to your DHCP server, not the nodes' own."
     actions={can('admin') && q.data?.nodes.some((n: Any) => n.vipCapable) && <Button kind="primary" onClick={() => setE(draft(d,policyID()))}>Add address</Button>}>
     <Tabs tabs={tabs} value={tab} onChange={t=>go('/vips?tab='+t,true)}/>
-    <Data q={q}>{d => {
+    <Data q={q} skeleton="table">{d => {
       const name = Object.fromEntries(d.nodes.map((n: Any) => [n.id, n.name])), able = d.nodes.filter((n: Any) => n.vipCapable)
       const vname = Object.fromEntries(d.vips.map((v: Any) => [v.vip.id, v.vip.address.split('/')[0]]))
       return <>

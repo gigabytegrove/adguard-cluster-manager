@@ -113,3 +113,132 @@
 @keyframes ping { 0% { transform: scale(1); opacity: .5 } 70%, 100% { transform: scale(2.6); opacity: 0 } }
 @keyframes glow { to { opacity: .35 } }
 @keyframes rise { from { opacity: 0; transform: translateY(6px) } }
+
+
+/* AGCM v1.1.6: initial loading placeholders.
+   Existing theme tokens remain the source of truth. */
+
+.agcm-loading {
+  min-width: 0;
+}
+
+.agcm-skeleton-layout {
+  display: grid;
+  gap: 20px;
+  min-width: 0;
+  pointer-events: none;
+  user-select: none;
+}
+
+.agcm-skeleton-bar {
+  display: block;
+  max-width: 100%;
+  min-width: 0;
+  flex-shrink: 0;
+  border-radius: 4px;
+  background: color-mix(
+    in srgb,
+    var(--line) 82%,
+    var(--accent) 18%
+  );
+  animation: agcm-skeleton-pulse 1600ms ease-in-out infinite;
+}
+
+.agcm-skeleton-metrics {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 16px;
+}
+
+.agcm-skeleton-fields {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 20px;
+}
+
+.agcm-skeleton-table-head,
+.agcm-skeleton-table-row {
+  display: grid;
+  gap: 16px;
+  align-items: center;
+  min-height: 46px;
+  padding: 12px 16px;
+}
+
+.agcm-skeleton-table-head {
+  background: var(--sunken);
+  min-height: 40px;
+}
+
+.agcm-skeleton-table-row {
+  border-top: 1px solid var(--line);
+}
+
+.agcm-skeleton-node {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  padding: 12px 0;
+  border-bottom: 1px solid var(--line);
+}
+
+.agcm-skeleton-node:last-child {
+  border-bottom: 0;
+}
+
+.agcm-skeleton-chart {
+  height: 190px;
+  display: flex;
+  align-items: flex-end;
+  gap: 8px;
+  padding-top: 12px;
+  border-bottom: 1px solid var(--line);
+}
+
+.agcm-skeleton-sidebar .agcm-skeleton-bar {
+  background: var(--side2);
+}
+
+@keyframes agcm-skeleton-pulse {
+  0%, 100% { opacity: .65; }
+  50% { opacity: 1; }
+}
+
+@media (min-width: 640px) {
+  .agcm-skeleton-fields {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@media (min-width: 1024px) {
+  .agcm-skeleton-metrics {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 479px) {
+  .agcm-skeleton-table-head,
+  .agcm-skeleton-table-row {
+    gap: 8px;
+    padding-inline: 12px;
+  }
+
+  .agcm-skeleton-chart {
+    height: 150px;
+    gap: 5px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .agcm-skeleton-bar {
+    animation: none !important;
+    opacity: 1;
+  }
+}
+
+@media (forced-colors: active) {
+  .agcm-skeleton-bar {
+    background: GrayText;
+    animation: none !important;
+  }
+}

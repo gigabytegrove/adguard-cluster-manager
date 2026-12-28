@@ -137,7 +137,7 @@ export function useClientNetwork(){
 
 export function VLANsPage(){
   const q=useApi<Any>('/vips',['vip','cluster','status'],15000)
-  return <Page title="Networks & VLANs" about="Manage tagged and untagged DNS service networks independently of virtual addresses."><Data q={q}>{d=><Networks d={d} reload={q.reload}/>}</Data></Page>
+  return <Page title="Networks & VLANs" about="Manage tagged and untagged DNS service networks independently of virtual addresses."><Data q={q} skeleton="table">{d=><Networks d={d} reload={q.reload}/>}</Data></Page>
 }
 
 export function NodeNetworks({node}: {node:Any}){

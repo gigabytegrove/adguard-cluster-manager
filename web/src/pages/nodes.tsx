@@ -10,7 +10,7 @@ export function Nodes() {
   const [add, setAdd] = useState(false)
   const policies=useApi<Any>('/policies',['config','cluster'])
   return <Page title="Nodes" about="Each node runs its own AdGuard Home and resolver." actions={<><Link to="/policies" class="btn">DNS Policies</Link>{can('admin') && <Button kind="primary" onClick={() => setAdd(true)}>Add node</Button>}</>}>
-    <Data q={q}>{d => <div class="panel overflow-x-auto"><table class="tbl"><thead><tr><th>Node</th><th>State</th><th>Role</th><th>Configuration</th><th class="num">DNS check</th><th class="num">Requests</th><th class="num">CPU</th><th class="num">Memory</th><th>Version</th></tr></thead><tbody>
+    <Data q={q} skeleton="table">{d => <div class="panel overflow-x-auto"><table class="tbl"><thead><tr><th>Node</th><th>State</th><th>Role</th><th>Configuration</th><th class="num">DNS check</th><th class="num">Requests</th><th class="num">CPU</th><th class="num">Memory</th><th>Version</th></tr></thead><tbody>
       {d.map(n => { const l = n.live, [t, w] = nodeHealth(n), s = l && syncWords[l.sync.status]; return <tr key={n.id} data-link onClick={() => go('/nodes/' + n.id)}>
         <td><Link to={'/nodes/' + n.id} class="font-semibold">{n.name}</Link><div class="hint mono">{n.clusterAddr.replace(/:\d+$/, '')}</div><div class="hint">{policies.data?.policies.find((p:Any)=>p.id===(n.policyId||'default'))?.name||'Default'}</div></td>
         <td><State t={t}>{w}</State>{!n.online && n.seenAt > 0 && <div class="hint">Last seen {ago(n.seenAt)}</div>}</td>

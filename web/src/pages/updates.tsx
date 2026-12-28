@@ -113,7 +113,7 @@ export function Updates() {
     <Problem text={act.error} />
     {(!connected || q.error || missingPlan) && <Notice t="warn" title="Waiting for current update status">The last known update information is retained. AGCM will recover the current status automatically when management connectivity returns.</Notice>}
     {connected && refreshing && <Notice t="off" title="Refreshing installed versions">Checking the official release sources and current node versions.</Notice>}
-    <Data q={q}>{d => {
+    <Data q={q} skeleton="updates">{d => {
       const nodes: UpdateNode[] = d.nodes ?? []
       const names = Object.fromEntries(nodes.map(n => [n.node, n.name]))
       const p = d.plan ?? previousPlan.current, run = p?.status === 'running'

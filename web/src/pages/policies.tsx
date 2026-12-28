@@ -163,7 +163,7 @@ export function Policies() {
       </ol>
     </div>
 
-    <Data q={q}>{d => <>
+    <Data q={q} skeleton="table">{d => <>
       {!d.ready && <Notice
         t="warn"
         title="Additional policies require compatible cluster members"

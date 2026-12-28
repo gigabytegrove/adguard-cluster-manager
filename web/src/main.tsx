@@ -2,6 +2,7 @@ import { render } from 'preact'
 import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks'
 import { Any, api, go, Me, setCsrf, setMe, setUnauthorized, policyID, selectPolicy, startLive, stopLive, useApi, useLinked, useLocation } from './lib'
 import { Button, Glyph, Icon, Input, Link, Notice, Overlays, State } from './ui'
+import { StartupSkeleton } from './skeleton'
 import { Setup } from './pages/setup'
 import { Overview } from './pages/overview'
 import { Cluster } from './pages/cluster'
@@ -187,7 +188,7 @@ function App() {
   useEffect(() => { setUnauthorized(() => { stopLive(); set('login') }); void start() }, [])
   useEffect(() => { if (state !== 'down') return; const t = setInterval(start, 5000); return () => clearInterval(t) }, [state])
   return <>
-    {state === 'load' && <p class="p-8 text-dim" role="status">Loading…</p>}
+    {state === 'load' && <StartupSkeleton />}
     {state === 'down' && <main class="p-6 max-w-2xl"><Notice t="bad" title="The cluster manager on this node does not answer">DNS is separate and may still be working. Trying again every few seconds. You can also open the interface on another node.</Notice></main>}
     {state === 'setup' && <Setup onDone={() => { go('/', true); void start() }} />}
     {state === 'login' && <Login onIn={() => void start()} />}

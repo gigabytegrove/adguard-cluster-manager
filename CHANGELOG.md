@@ -1,3 +1,22 @@
+# AGCM v1.1.6
+
+## Loading experience
+
+- Introduce reusable, content-shaped skeleton screens.
+- Add a branded application startup loading shell.
+- Improve initial loading across dashboard, cluster, updates,
+  configuration, inventory and query views.
+- Delay skeleton visibility by 150 milliseconds.
+- Use theme-aware placeholders with reduced-motion support.
+- Preserve existing content during background refreshes and
+  management connection interruptions.
+- Retain existing error, retry and empty states.
+
+No changes to DNS processing, cluster consensus, VIP management,
+authentication, rolling-update execution or configuration schemas.
+
+---
+
 # AGCM v1.1.5
 
 ## Rolling-update recovery qualification

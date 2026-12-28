@@ -1,3 +1,4 @@
+import { LoadingSkeleton } from '../skeleton'
 import { useClientNetwork } from './networks'
 import { useEffect, useRef, useState } from 'preact/hooks'
 import { Any, api, can, ms, num, useApi, when } from '../lib'
@@ -88,7 +89,7 @@ export function Queries() {
         <td class="mono">{q.clientName || q.client}{net.label(q.client)}{q.clientName && <div class="hint">{q.client}</div>}</td><td>{name[q.node] ?? ''}</td>
         <td>{q.rcode}{q.cached && <div class="hint">from cache</div>}</td><td class="num whitespace-nowrap">{ms(q.us)}</td></tr>)}</tbody></table>
       {!rows.length && !busy && <Empty>No requests match. {JSON.stringify(f) === JSON.stringify(blank) ? 'Point a device at one of the cluster addresses to see its lookups here.' : 'Try fewer filters.'}</Empty>}
-      {busy && !rows.length && <p class="px-4 py-6 text-dim">Loading…</p>}</div>
+      {busy && !rows.length && <LoadingSkeleton kind="table" label="Loading DNS queries" />}</div>
     {more && rows.length > 0 && <div class="mt-3"><Button busy={busy} onClick={() => { setPaused(true); void load(rows[rows.length - 1].ts) }}>Load older requests</Button></div>}
     {pick && <Dialog title={pick.domain || '.'} wide onClose={() => setPick(null)}>
       <Facts items={[['Time', when(pick.ts, true)], ['Node', name[pick.node] ?? pick.node], ['Client', <span class="mono">{pick.client}</span>], ['Client name', pick.clientName || 'none'], ['Type', pick.type], ['Response', pick.rcode], ['Decision', reasons[pick.reason] ?? pick.reason], ['Category', cats[pick.category] ?? 'none'], ['Rule', pick.rule ? <span class="mono">{pick.rule}</span> : 'none'], ['List', pick.list || 'none'], ['Duration', ms(pick.us)], ['Answered from cache', pick.cached ? 'yes' : 'no'], ['Upstream', pick.upstream ? <span class="mono">{pick.upstream}</span> : 'not reported'], ['DNSSEC validated', pick.dnssec ? 'yes' : 'no'], ['Protocol', pick.proto || 'plain DNS']]} />

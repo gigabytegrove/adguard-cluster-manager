@@ -16,7 +16,7 @@ export function Cluster() {
   return <Page title="Cluster" about="One node leads configuration changes. Every healthy node answers DNS, whoever leads." actions={can('admin') && <>
     <Button onClick={() => setRename(q.data?.cluster.name ?? '')}>Rename</Button><Button kind="primary" onClick={() => setAdd(true)}>Add node</Button></>}>
     <Tabs tabs={tabs} value={tab} onChange={t=>go('/cluster?tab='+t,true)}/>
-    <Data q={q}>{d => {
+    <Data q={q} skeleton="cluster">{d => {
       const c = d.cluster, n2 = d.nodes.length === 2
       const sel = d.nodes.find((n: Any) => n.id === pick) ?? d.nodes.find((n: Any) => n.leader) ?? d.nodes[0]
       return <>

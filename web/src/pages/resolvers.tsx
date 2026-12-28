@@ -111,7 +111,7 @@ function ResolverHistory({ nodes }: { nodes: Any[] }) {
   return <Section title="Resolver performance history" about="Every five minutes, each node measures three public names through its configured DNS paths. Results survive restarts for up to seven days.">
     <div class="grid sm:grid-cols-2 gap-4 mb-4"><Select label="DNS node" value={node} onChange={setSelected} options={nodes.map(n => [n.id,n.name] as [string,string])} /><Select label="Time range" value={hours} onChange={setHours} options={ [['24','Last 24 hours'],['168','Last 7 days']] } /></div>
     <p class="hint mb-3">Synthetic samples can hit caches and may be affected by filtering. They do not measure a public provider independently. Changing upstream policy starts a different comparison series.</p>
-    {!node ? <Empty>No nodes are available.</Empty> : <Data q={q}>{d => {
+    {!node ? <Empty>No nodes are available.</Empty> : <Data q={q} skeleton="form">{d => {
       const samples: Any[] = d.samples ?? []
       const paths = [...new Set<string>(samples.map(s => s.path))]
       const history = [...samples].reverse()
