@@ -74,7 +74,7 @@ export function Overview() {
     const secs = d.events.items.filter((e: Any) => e.class === 'security'), ops = d.events.items.filter((e: Any) => e.class !== 'security').slice(0, 6)
     const perSec = live ? live.all.slice(-10).reduce((a, b) => a + b, 0) / 20 : 0
     return <>
-      <Readiness d={d}/>
+      <Readiness key={d.cluster.id + ":" + policyID()} d={d} reload={q.reload}/>
       {dnsBad.map((n: Any) => <Notice key={n.id} t="bad" title={`DNS is not answering on ${n.name}`}>{n.live.agh.dnsError}. <Link to={'/nodes/' + n.id}>Open {n.name}</Link></Notice>)}
       {d.plan?.status === 'running' && <Notice t="wait" title="A rolling update is running"><Link to="/updates">Follow its progress</Link></Notice>}
       {d.pending > 0 && <Notice t="warn" title={`${plural(d.pending, 'change')} made directly in AdGuard Home ${d.pending > 1 ? 'are' : 'is'} waiting for review`} actions={<Link to="/sync?tab=review" class="btn btn-sm">Review now</Link>} />}
@@ -124,13 +124,16 @@ export function EventTable({ items, empty, names, brief }: { items: Any[]; empty
 
 
 
-function Readiness({d}: {d:Any}) {
+function Readiness({d, reload}: {d:Any; reload:()=>unknown}) {
  const key='agcm-readiness-'+d.cluster.id+'-'+policyID()
  const [tested,setTested]=useState(()=>{try{return localStorage.getItem(key+'-tested')==='yes'}catch{return false}})
  const [hidden,setHidden]=useState(()=>{try{return localStorage.getItem(key)==='hidden'}catch{return false}})
+ const [saved,setSaved]=useState(false)
+ const [busy,setBusy]=useState(false)
+ const attempted=useRef(false)
  const nodes=d.nodes.filter((n:Any)=>(n.policyId||'default')===policyID())
  const vips=d.vips.filter((v:Any)=>(v.vip.policyId||'default')===policyID()&&v.vip.enabled)
- const ready=vips.filter((v:Any)=>v.owners.length>0)
+ const ready=vips.filter((v:Any)=>v.owners.length===1&&!v.duplicate)
  const steps=[
   {done:nodes.length>0,to:'/nodes',label:'Install a DNS node'},
   {done:nodes.some((n:Any)=>n.online&&n.live?.agh.dnsOk),to:'/nodes',label:'Verify DNS resolution'},
@@ -139,10 +142,37 @@ function Readiness({d}: {d:Any}) {
   {done:ready.length>=2,to:'/vips',label:'Configure two working floating DNS addresses'},
   {done:tested,to:'/vips?tab=history',label:'Test failover and DNS from a client'}
  ]
- if(hidden)return <div class="mb-4"><button class="hint underline" onClick={()=>{try{localStorage.removeItem(key)}catch{};setHidden(false)}}>Show setup checklist</button></div>
- return <Section title="Get your DNS service ready" about="A single node works on its own. Add redundancy when you are ready." actions={<Button small onClick={()=>{try{localStorage.setItem(key,'hidden')}catch{};setHidden(true)}}>Dismiss</Button>}>
+ const complete=steps.every(s=>s.done)
+ const allowed=complete&&d.setupCompletionReady&&can('admin')
+ const save=async()=>{
+  if(busy||saved||d.setupCompleted||!allowed)return
+  setBusy(true)
+  try{
+   await api('POST','/setup/complete',{})
+   setSaved(true)
+   try{localStorage.removeItem(key);localStorage.removeItem(key+'-tested')}catch{}
+   toast('Setup completed across the cluster','ok')
+   await reload()
+  }catch(e){
+   toast(e instanceof Error?e.message:String(e),'bad')
+  }finally{setBusy(false)}
+ }
+ useEffect(()=>{
+  if(allowed&&!saved&&!d.setupCompleted&&!attempted.current){
+   attempted.current=true
+   void save()
+  }
+ },[allowed,saved,d.setupCompleted])
+ if(d.setupCompleted||saved)return null
+ if(hidden&&!complete)return <div class="mb-4"><button class="hint underline" onClick={()=>{try{localStorage.removeItem(key)}catch{};setHidden(false)}}>Show setup checklist</button></div>
+ return <Section title="Get your DNS service ready" about="A single node works on its own. Add redundancy when you are ready." actions={!complete&&<Button small onClick={()=>{try{localStorage.setItem(key,'hidden')}catch{};setHidden(true)}}>Dismiss</Button>}>
   <div class="grid sm:grid-cols-2 gap-2">{steps.map(s=><Link key={s.label} to={s.to} class="flex items-center gap-2 py-1.5"><State t={s.done?'ok':'wait'}>{s.done?'Done':'Next'}</State> {s.label}</Link>)}</div>
-  <div class="mt-3"><Button small onClick={()=>{try{localStorage.setItem(key+'-tested',tested?'no':'yes')}catch{};setTested(!tested)}}>{tested?'Clear failover confirmation':'I have tested client DNS and failover'}</Button></div>
+  <div class="mt-3 flex flex-wrap gap-2">
+   <Button small onClick={()=>{try{localStorage.setItem(key+'-tested',tested?'no':'yes')}catch{};setTested(!tested)}}>{tested?'Clear failover confirmation':'I have tested client DNS and failover'}</Button>
+   {allowed&&<Button small onClick={()=>void save()}>{busy?'Saving completion…':'Complete setup'}</Button>}
+  </div>
+  {complete&&!d.setupCompletionReady&&<p class="hint mt-3">Setup is ready. Completion will be shared after every cluster member is upgraded.</p>}
+  {complete&&d.setupCompletionReady&&!can('admin')&&<p class="hint mt-3">An administrator must confirm cluster-wide setup completion.</p>}
   <p class="hint mt-3">Before changing DHCP, test both service addresses over UDP and TCP. Controlled failover is a separate manual test.</p>
  </Section>
 }

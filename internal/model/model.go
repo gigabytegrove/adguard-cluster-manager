@@ -237,6 +237,7 @@ type UpdatePlan struct {
 }
 
 type State struct {
+	SetupCompleted    map[string]bool               `json:"setupCompleted,omitempty"`
 	PolicyMode        bool                          `json:"policyMode,omitempty"`
 	Policies          map[string]*DNSPolicy         `json:"policies,omitempty"`
 	DefaultPolicyName string                        `json:"defaultPolicyName,omitempty"`

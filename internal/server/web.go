@@ -631,7 +631,11 @@ func (a *App) apiRoutes(public func(string, handler), need func(string, string, 
 		evs := collect(fan[[]store.Event](a, r.Context(), nil, "events", page{Limit: 30}), func(x, y store.Event) bool { return x.TS > y.TS }, 30)
 		pend := 0
 		var plan *model.UpdatePlan
+		setupCompleted := false
+		setupCompletionReady := false
 		a.read(func(s *model.State) {
+			setupCompleted = s.SetupCompleted[requestedPolicy(r)]
+			setupCompletionReady = s.SetupCompletionReady()
 			for _, p := range s.Pending {
 				if p.Status == "open" {
 					pend++
@@ -642,7 +646,27 @@ func (a *App) apiRoutes(public func(string, handler), need func(string, string, 
 		a.updates.mu.Lock()
 		up := slices.Clone(a.updates.List)
 		a.updates.mu.Unlock()
-		return M{"cluster": a.clusterView(), "nodes": ns, "networks": a.serviceNetworks(), "vips": vipViews(a), "events": evs, "pending": pend, "updates": up, "plan": plan}, nil
+		return M{"cluster": a.clusterView(), "nodes": ns, "networks": a.serviceNetworks(), "vips": vipViews(a), "events": evs, "pending": pend, "updates": up, "plan": plan, "setupCompleted": setupCompleted, "setupCompletionReady": setupCompletionReady}, nil
+	})
+	need(A, "POST /setup/complete", func(_ http.ResponseWriter, r *http.Request) (any, error) {
+		id := requestedPolicy(r)
+		exists, ready, completed := false, false, false
+		a.read(func(s *model.State) {
+			exists = s.Policy(id) != nil
+			ready = s.SetupCompletionReady()
+			completed = s.SetupCompleted[id]
+		})
+		if !exists {
+			return nil, fail(404, "Unknown DNS policy")
+		}
+		if completed {
+			return okay, nil
+		}
+		if !ready {
+			return nil, fail(409, "Upgrade every cluster member to 1.1.7 or newer first")
+		}
+		_, err := a.propose(r.Context(), "setup.complete", principalOf(r).who(), consensus.Key{ID: id})
+		return okay, err
 	})
 	need(V, "GET /cluster", func(http.ResponseWriter, *http.Request) (any, error) {
 		return M{"cluster": a.clusterView(), "nodes": a.nodeViews(), "vips": vipViews(a), "discovered": a.openNodes(), "autoVoters": a.settings().AutoVoters}, nil

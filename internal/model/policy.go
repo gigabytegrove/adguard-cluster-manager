@@ -106,3 +106,41 @@ func (p *DNSPolicy) Values() map[string]json.RawMessage {
 	}
 	return out
 }
+
+// SupportsSetupCompletion reports whether a member understands the
+// replicated setup completion operation.
+func SupportsSetupCompletion(version string) bool {
+	version = strings.TrimPrefix(version, "v")
+	core, _, _ := strings.Cut(version, "+")
+	core, pre, _ := strings.Cut(core, "-")
+	parts := strings.Split(core, ".")
+	if len(parts) != 3 {
+		return false
+	}
+	nums := [3]int{}
+	for i, p := range parts {
+		n, err := strconv.Atoi(p)
+		if err != nil || n < 0 {
+			return false
+		}
+		nums[i] = n
+	}
+	return nums[0] > 1 ||
+		nums[0] == 1 && (nums[1] > 1 ||
+			nums[1] == 1 && (nums[2] > 7 ||
+				nums[2] == 7 && pre == ""))
+}
+
+// SetupCompletionReady prevents new consensus operations from being
+// committed while any registered member runs an incompatible version.
+func (s *State) SetupCompletionReady() bool {
+	if len(s.Nodes) == 0 {
+		return false
+	}
+	for _, n := range s.Nodes {
+		if !SupportsSetupCompletion(n.Version) {
+			return false
+		}
+	}
+	return true
+}

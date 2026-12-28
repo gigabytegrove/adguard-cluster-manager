@@ -697,6 +697,23 @@ func apply(s *model.State, c Command) (any, error) {
 		s.RevokedSessions[p.ID] = p.Expiry
 		return nil, err
 
+	case "setup.complete":
+		p, err := decode[Key](c)
+		if err != nil {
+			return nil, err
+		}
+		if !s.SetupCompletionReady() {
+			return nil, errors.New("upgrade every cluster member to 1.1.7 or newer first")
+		}
+		id := model.PolicyID(p.ID)
+		if s.Policy(id) == nil {
+			return nil, errors.New("unknown DNS policy")
+		}
+		if s.SetupCompleted == nil {
+			s.SetupCompleted = make(map[string]bool)
+		}
+		s.SetupCompleted[id] = true
+		return nil, nil
 	case "settings.put":
 		p, err := decode[model.Settings](c)
 		if err != nil {
