@@ -297,8 +297,36 @@ func interactive(c *client, q *server.SetupRequest, m server.Inspection, ds []se
 		}
 	}
 	if q.Token == "" && !*create {
-		if yes(r, "Join an existing cluster?", len(seen) > 0) {
-			q.Mode, q.Token = "join", ask(r, "Enrollment token (Nodes page, Add node)", "")
+		fmt.Println("\nInstallation options:")
+		fmt.Println("  1. Join an existing cluster and its selected DNS policy")
+		fmt.Println("  2. Create an independent cluster")
+		fmt.Println("  3. Cancel setup")
+		fmt.Println("\nTo join with a separate DNS policy, create an enrollment token")
+		fmt.Println("on the existing cluster: Nodes > Add node > DNS policy.")
+		fmt.Println("Select an existing policy or Adopt as a new policy.")
+		choice := "2"
+		if len(seen) > 0 {
+			choice = "1"
+		}
+		for {
+			switch ask(r, "Installation option", choice) {
+			case "1":
+				q.Token = strings.TrimSpace(ask(r, "Policy-specific enrollment token", ""))
+				if q.Token == "" {
+					fmt.Println("An enrollment token is required. Select another option or enter a token.")
+					continue
+				}
+				q.Mode = "join"
+			case "2":
+				q.Mode, q.Token, q.JoinAddress = "create", "", ""
+				*create = true
+			case "3":
+				return errors.New("cancelled; nothing was changed")
+			default:
+				fmt.Println("Choose 1, 2 or 3.")
+				continue
+			}
+			break
 		}
 	}
 	q.NodeName = ask(r, "Name of this node", m.Hostname)
@@ -331,6 +359,8 @@ func interactive(c *client, q *server.SetupRequest, m server.Inspection, ds []se
 	if q.Mode == "join" {
 		var p struct {
 			ClusterName string              `json:"clusterName"`
+			PolicyName  string              `json:"policyName"`
+			NewPolicy   bool                `json:"newPolicy"`
 			Nodes       []string            `json:"nodes"`
 			Differences []server.Difference `json:"differences"`
 		}
@@ -338,14 +368,44 @@ func interactive(c *client, q *server.SetupRequest, m server.Inspection, ds []se
 			return err
 		}
 		fmt.Printf("\nCluster %q with nodes %s\n", p.ClusterName, strings.Join(p.Nodes, ", "))
+		if p.PolicyName == "" {
+			p.PolicyName = "Default"
+		}
+		fmt.Printf("DNS policy: %s\n", p.PolicyName)
+		if p.NewPolicy {
+			fmt.Println("This node's DNS configuration will seed a new independent policy.")
+		} else {
+			fmt.Println("This node will synchronize with the selected DNS policy.")
+		}
+		fmt.Println("Virtual DNS addresses are configured separately for each policy.")
 		for _, d := range p.Differences {
 			fmt.Printf("\n%s\n  this node: %s\n  cluster:   %s\n", d.Title, short(d.Local), short(d.Cluster))
 		}
 		if len(p.Differences) > 0 {
 			fmt.Println("\nThe cluster values will replace the values on this node. A backup is saved first.")
 		}
-		if !yes(r, "Join this cluster?", false) {
-			return errors.New("cancelled; nothing was changed")
+		if !yes(r, "Join this cluster with the displayed DNS policy?", false) {
+			fmt.Println("\nEnrollment declined. No DNS configuration has been changed.")
+			fmt.Println("You can create an independent cluster instead.")
+			if !yes(r, "Create an independent cluster?", false) {
+				return errors.New("cancelled; rerun agcm setup with the correct policy token")
+			}
+			q.Mode, q.Token, q.JoinAddress = "create", "", ""
+			q.AcceptReplace = false
+			*create = true
+			q.ClusterName = ask(r, "Cluster name", "Home DNS")
+			q.AdminUser = ask(r, "Administrator name", q.AdminUser)
+			if q.AdminPassword == "" {
+				fmt.Print("Administrator password (at least 10 characters): ")
+				q.AdminPassword = hiddenLine(r)
+			}
+			if *adopt && q.Resolver {
+				q.UseResolver = yes(r, "Replace the present upstream servers with the local recursive resolver?", false)
+			}
+			if !yes(r, "Install this independent cluster now?", false) {
+				return errors.New("cancelled; nothing was changed")
+			}
+			return nil
 		}
 		q.AcceptReplace = true
 		return nil
@@ -447,6 +507,8 @@ func token(args []string) error {
 	f := flag.NewFlagSet("token", flag.ContinueOnError)
 	min := f.Int("minutes", 60, "how long the token stays valid")
 	role := f.String("role", "", "voter or nonvoter; automatic when empty")
+	policy := f.String("policy", "default", "existing DNS policy ID")
+	newPolicy := f.String("new-policy", "", "adopt the joining node as a new DNS policy")
 	if err := f.Parse(args); err != nil {
 		return err
 	}
@@ -455,7 +517,15 @@ func token(args []string) error {
 		return err
 	}
 	var v struct{ Token, ExpiresAt string }
-	if err = c.do("POST", "/enroll-tokens", map[string]any{"minutes": *min, "role": *role}, &v); err != nil {
+	if strings.TrimSpace(*newPolicy) != "" && *policy != "default" {
+		return errors.New("--policy and --new-policy cannot be combined")
+	}
+	if err = c.do("POST", "/enroll-tokens", map[string]any{
+		"minutes":       *min,
+		"role":          *role,
+		"policyId":      *policy,
+		"newPolicyName": strings.TrimSpace(*newPolicy),
+	}, &v); err != nil {
 		return err
 	}
 	fmt.Println(v.Token)
