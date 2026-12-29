@@ -22,6 +22,11 @@ Manage independent AdGuard Home servers as one high-availability DNS service, wi
 </p>
 <!-- GIGABYTE GROVE REPOSITORY BADGES END -->
 
+[![Join the Gigabyte Grove Discord](https://img.shields.io/badge/Discord-Join%20Our%20Community-5865F2?style=for-the-badge&logo=discord&logoColor=white)](https://discord.gg/6Nvbc5cjtj)
+
+**Join the Gigabyte Grove community.** Join our [official Discord community](https://discord.gg/6Nvbc5cjtj) to get faster help, connect with other users and developers, suggest features, test upcoming releases, and contribute to the development and continued support of this project.
+
+
 <p align="center">
   <a href="#quick-start">Install</a> ·
   <a href="#features">Features</a> ·
@@ -32,9 +37,13 @@ Manage independent AdGuard Home servers as one high-availability DNS service, wi
 
 ## Current release
 
-The v1.1.8 release includes explicit cluster and policy enrollment, interrupted-enrollment recovery and staged migration. Install the [latest published stable release](https://github.com/gigabytegrove/adguard-cluster-manager/releases/latest) from GitHub. Releases include prebuilt Linux packages, Windows installers, checksums and release notes. The development branch can contain features not yet published in a stable release.
+Install the [latest stable release](https://github.com/gigabytegrove/adguard-cluster-manager/releases/latest).
 
-**You do not need Docker, Git, a compiler, a separate database server or a cloud account to install or run this software.** The native installer downloads the appropriate prebuilt package, verifies its SHA-256 checksum, and starts setup. Setup downloads AdGuard Home and installs supported operating-system services as needed.
+Published packages include Linux AMD64, ARM64, ARMv5, ARMv6 and ARMv7, Windows AMD64 and ARM64, and a prebuilt AMD64 Docker image archive.
+
+Native installation requires no Docker, compiler, Git, external database or cloud account. The installer selects the appropriate package and verifies its SHA-256 checksum.
+
+See the [changelog](CHANGELOG.md) for release details.
 
 ## Quick start
 
@@ -66,7 +75,11 @@ additional host privileges for synchronization detection.
 
 ### Linux
 
-Use a supported Linux machine with systemd, a fixed address or DHCP reservation, internet access for installation, and `curl`. The installer requires root privileges. On an existing DNS server, read [adoption](docs/ADOPTION.md) before running setup.
+Use a supported Linux machine with systemd, curl, internet access and a fixed IP address or DHCP reservation.
+
+Read [adoption](docs/ADOPTION.md) before installing on an existing AdGuard Home server.
+
+#### Install the latest stable release
 
 ```sh
 (
@@ -78,44 +91,134 @@ Use a supported Linux machine with systemd, a fixed address or DHCP reservation,
 )
 ```
 
-If the installer leaves the service waiting for setup, run `sudo agcm setup`. Alternatively, open `https://<node-address>:8443` on a trusted network. Obtain the local setup code using `sudo agcm setup-code`. The initial certificate is self-signed; verify the node before trusting it.
-
-For the first node, explicitly choose **Create an independent cluster**. For every additional node, choose **Join an existing management cluster**, even when it needs different DNS filtering. Generate a policy-specific token on the destination cluster and verify the cluster ID and policy before joining. A failed or declined join never switches to independent creation. Check whether setup will take over port 53 before accepting any changes.
-
-If you need a particular stable version, use its published release URL and the matching `--version` option, for example:
+#### Install v1.1.7 explicitly
 
 ```sh
 (
   set -e
   installer=$(mktemp)
   trap 'rm -f "$installer"' EXIT
-  curl -fsSL https://github.com/gigabytegrove/adguard-cluster-manager/releases/download/v1.0.0/install.sh -o "$installer"
-  sudo sh "$installer" --version 1.0.0
+  curl -fsSL https://github.com/gigabytegrove/adguard-cluster-manager/releases/download/v1.1.7/install.sh -o "$installer"
+  sudo sh "$installer" --version 1.1.7
 )
 ```
+
+#### Complete setup
+
+If interactive setup does not start automatically, run:
+
+```sh
+sudo agcm setup
+```
+
+Alternatively, obtain the local setup code:
+
+```sh
+sudo agcm setup-code
+```
+
+Open `https://<node-address>:8443` from a trusted network. Verify the node before trusting its initial self-signed certificate.
+
+The installer supports three deployment arrangements:
+
+| Arrangement | Purpose |
+| --- | --- |
+| Independent cluster | Separate management, configuration and consensus state. |
+| Existing cluster and policy | Additional DNS member using an existing policy. |
+| Existing cluster and new policy | Independent DNS configuration within the existing management cluster. |
+
+For either join arrangement, generate the appropriate policy-specific enrollment token on an existing member.
+
+Review the destination cluster, policy, configuration differences and proposed port 53 changes before proceeding.
 
 ### Windows
 
 Download the matching AMD64 or ARM64 `_setup.exe` installer from the [latest stable release](https://github.com/gigabytegrove/adguard-cluster-manager/releases/latest). Verify its SHA-256 hash against the release's `SHA256SUMS` before running it as Administrator. The Windows installer is not a Linux package and Windows nodes cannot hold managed VRRP virtual addresses. See [installation details](docs/INSTALL.md).
 
+### Docker (AMD64)
+
+Docker is optional. Download and verify the published image archive:
+
+```sh
+(
+  set -e
+  work=$(mktemp -d)
+  trap 'rm -rf "$work"' EXIT
+  cd "$work"
+  base=https://github.com/gigabytegrove/adguard-cluster-manager/releases/download/v1.1.7
+  asset=adguard-cluster-manager-1.1.7-docker-amd64.tar.gz
+  curl -fsSL "$base/$asset" -o "$asset"
+  curl -fsSL "$base/SHA256SUMS" -o SHA256SUMS
+  grep "  $asset$" SHA256SUMS | sha256sum -c -
+  sudo docker load -i "$asset"
+)
+```
+
+Follow the matching release's [container deployment instructions](docs/SERVICE-NETWORKS.md).
+
+Each node requires its own persistent `/state` volume and stable network identity. Never share volumes between replicas. Use supported LAN networking, such as macvlan or ipvlan L2, for floating addresses.
+
+Do not use privileged mode or mount the Docker socket. Container upgrades require image replacement while preserving state and network identity.
+
 ### Add cluster members
 
-1. In the destination cluster's web interface, open **Nodes → Add node**, select the existing DNS policy or **Adopt as a new policy**, then generate a one-time enrollment token. On its CLI, use `sudo agcm policies` to list policy IDs and `sudo agcm token --policy POLICY_ID` or `sudo agcm token --new-policy KidSafe`.
-2. Install the same release on the next machine using the instructions above.
-3. Choose to **Join an existing cluster**, provide the enrollment token and review the configuration before applying it.
-4. Confirm the new node is online and synchronized. Create a fresh token for each following node.
+#### Join an existing DNS policy
 
-A three-voter cluster can accept configuration changes with one voter unavailable. Existing DNS service can continue with the last applied policy even if the configuration quorum is lost.
+1. Open **Nodes → Add node** on an existing member.
+2. Select the destination DNS policy.
+3. Generate a one-time enrollment token.
+4. Install AGCM on the new machine and choose to join an existing cluster.
+5. Enter the token and review the destination policy and configuration.
+6. Complete enrollment and verify synchronization and DNS health.
 
-### Repair setup or migrate a cluster
+#### Adopt a new DNS policy
 
-On an interrupted installation, run `sudo agcm setup-state`. If it reports recovery, do not delete certificates or start a fresh cluster. If membership is verified and DNS is synchronized, `sudo agcm setup-recover` completes the recorded setup. See [installation and staged migration](docs/INSTALL.md#staged-cluster-migration).
+1. Open **Nodes → Add node**.
+2. Select the option to create a new DNS policy and enter its name.
+3. Generate the enrollment token.
+4. Install AGCM on the new machine and choose to join the existing cluster.
+5. Verify that the enrollment preview identifies the new policy.
+6. Complete enrollment and configure policy-specific virtual addresses.
+
+New policies do not automatically inherit the Default policy's virtual addresses.
+
+#### CLI enrollment tokens
+
+Generate a token for the Default policy:
+
+```sh
+sudo agcm token --policy default --minutes 60
+```
+
+Generate a token for a new policy named Family:
+
+```sh
+sudo agcm token --new-policy Family --minutes 60
+```
+
+For another existing policy, supply its actual policy ID using `--policy`.
+
+Use a fresh token for each node. Treat enrollment tokens as credentials.
+
+A three-voter cluster can accept configuration changes with one voter unavailable. DNS service can continue using its last applied configuration if quorum is lost.
+
+Cluster voting redundancy and DNS policy redundancy are separate. A policy with one DNS member has no redundant DNS service.
 
 ### Floating DNS service addresses
 
-On Linux, open **Virtual IPs** and create two separate, unused addresses on the shared LAN, outside the DHCP allocation pool. Each virtual address requires its own unused VRRP router ID. Enable automatic membership to include eligible cluster nodes; do not assign the virtual addresses permanently to a machine. Members must share the same Layer 2 network and be able to exchange VRRP traffic.
+Open **Virtual IPs** on Linux and create unused service addresses for the intended DNS policy.
 
-Confirm each address has exactly one owner and answers DNS over UDP and TCP. Test a controlled failover with more than one healthy node before distributing the service addresses through your router's DHCP settings. Never advertise a conflicting or unassigned address. See [Cluster and addresses](docs/CLUSTER.md).
+Reserve addresses outside dynamic DHCP pools and assign each VIP its own unused VRRP router ID.
+
+Select the intended DNS policy and service network. Use automatic membership or explicitly select eligible members of that policy.
+
+Members must share the required Layer 2 service network and be able to exchange VRRP traffic.
+
+For redundant DNS service, use at least two healthy eligible members per policy.
+
+Verify that each VIP has exactly one owner and answers DNS over UDP and TCP. Test controlled failover before distributing addresses through DHCP.
+
+See [DNS policies](docs/POLICIES.md), [Cluster and addresses](docs/CLUSTER.md) and [Service networks](docs/SERVICE-NETWORKS.md).
 
 ## Features
 
@@ -136,7 +239,7 @@ Confirm each address has exactly one owner and answers DNS over UDP and TCP. Tes
 - Approximately 600 MB of free disk space; 1 GB RAM is a reasonable starting point. Large blocklists and query retention require additional resources.
 - Use statically configured addresses or DHCP reservations for all nodes.
 - One node is sufficient for initial setup; use at least three nodes for an operational configuration quorum with failure tolerance.
-- Install the native application on each DNS node. Containers and local source builds are not required for normal installation.
+- Install the native application or a supported container deployment on each DNS node. Local source builds are not required.
 
 ### Network ports
 
@@ -186,4 +289,3 @@ AdGuard Cluster Manager is an independent [Gigabyte Grove](https://github.com/gi
 The project orchestrates official [AdGuard Home](https://github.com/AdguardTeam/AdGuardHome), [Unbound](https://nlnetlabs.nl/projects/unbound/about/) and [Keepalived](https://www.keepalived.org/) components on supported platforms. It is not affiliated with or endorsed by AdGuard.
 
 AdGuard Cluster Manager is distributed under the [MIT License](LICENSE). See [third-party notices](THIRD_PARTY_NOTICES.md) for dependency licensing and attribution.
-
